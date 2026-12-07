@@ -807,6 +807,52 @@ def test_data_dir_inside_the_code_repo_without_its_own_repo_is_refused(tmp_path,
     _assert_code_checkout_untouched(ctx, code_hub, result, data_dir, code_dir)
 
 
+def _linked_code_worktree(ctx: dict, tmp_path: Path, branch: str) -> Path:
+    """Add a linked worktree of the code checkout on a new *branch*, pushed to
+    the code hub with an upstream, so that without the guard the script can
+    pull, commit and push it like any clone."""
+    worktree = tmp_path / f"code-{branch}"
+    _git("worktree", "add", "-q", "-b", branch, str(worktree), cwd=ctx["code"])
+    _git("push", "-q", "-u", "origin", branch, cwd=worktree)
+    return worktree
+
+
+def _all_refs(repo: Path) -> str:
+    return _git("for-each-ref", "--format=%(refname) %(objectname)", cwd=repo).stdout
+
+
+@pytest.mark.parametrize(
+    ("data_branch", "code_branch"),
+    [("data", None), (None, "code"), ("data", "code")],
+    ids=["data-linked", "code-linked", "both-linked"],
+)
+def test_data_dir_in_a_worktree_of_the_code_repo_is_refused(tmp_path, data_branch, code_branch):
+    """Linked worktrees of one repository have different toplevels but share
+    its object store, refs and remotes: a data dir that is a worktree of the
+    code repository (or a code dir that is one, or both being two worktrees
+    of it) is the code repository all the same, and the timer would commit
+    and push a branch of the code repo. Worktrees are this project's own
+    convention, so the layout is realistic. Refused before the lock, pull,
+    tend or any staging; no branch moves, locally or on the code hub."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    primary = ctx["code"]
+    data = _linked_code_worktree(ctx, tmp_path, data_branch) if data_branch else primary
+    code = _linked_code_worktree(ctx, tmp_path, code_branch) if code_branch else primary
+    refs_before, hub_refs_before = _all_refs(primary), _all_refs(code_hub)
+    env = {**ctx["env"], "SABNYX_DATA_DIR": str(data), "SABNYX_CODE_DIR": str(code)}
+
+    result = _run_script(env)
+
+    _assert_code_checkout_untouched(ctx, code_hub, result, str(data), str(code))
+    detail = f"stderr={result.stderr!r}\ncode hub:\n{_hub_log(code_hub)}"
+    assert _all_refs(primary) == refs_before, detail
+    assert _all_refs(code_hub) == hub_refs_before, detail
+    for checkout in {primary, data, code}:
+        assert _git("status", "--porcelain", cwd=checkout).stdout == "", checkout
+    assert not list(tmp_path.rglob(".sync-tend.lock")), "a lock file was created"
+
+
 def test_data_dir_as_its_own_repo_nested_in_the_code_checkout_still_syncs(tmp_path):
     """A vault clone kept inside the code checkout (gitignored there, with its
     own .git) is a separate repository, so the refusal above must not catch

@@ -37,11 +37,16 @@ done
 [ -d "$SABNYX_DATA_DIR" ] || { echo "sabnyx data dir not found: $SABNYX_DATA_DIR" >&2; exit 1; }
 
 # Refuse a data dir in the code checkout's own repository: the same directory,
-# the same one through a symlink, or a plain subdirectory without a .git (git
-# then acts on the code repo). Compared by repository toplevel and inode (-ef),
-# not by path string. A vault with its own .git nested in the checkout is fine.
-data_repo=$(git -C "$SABNYX_DATA_DIR" rev-parse --show-toplevel 2>/dev/null) || data_repo=$SABNYX_DATA_DIR
-code_repo=$(git -C "$SABNYX_CODE_DIR" rev-parse --show-toplevel 2>/dev/null) || code_repo=$SABNYX_CODE_DIR
+# the same one through a symlink, a plain subdirectory without a .git (git
+# then acts on the code repo), or a linked worktree of it. Compared by the
+# repository's common git dir, which all its worktrees share, and by inode
+# (-ef), not by path string; outside a repo, by the directory itself. A vault
+# with its own .git nested in the checkout is fine. git prints the common dir
+# relative to the -C dir in some cases (`.git`), so anchor it there.
+data_repo=$(git -C "$SABNYX_DATA_DIR" rev-parse --git-common-dir 2>/dev/null) || data_repo=.
+code_repo=$(git -C "$SABNYX_CODE_DIR" rev-parse --git-common-dir 2>/dev/null) || code_repo=.
+case $data_repo in /*) ;; *) data_repo=$SABNYX_DATA_DIR/$data_repo ;; esac
+case $code_repo in /*) ;; *) code_repo=$SABNYX_CODE_DIR/$code_repo ;; esac
 if [ "$data_repo" -ef "$code_repo" ]; then
   echo "sabnyx-sync-tend: SABNYX_DATA_DIR ($SABNYX_DATA_DIR) is in the code checkout's repository (SABNYX_CODE_DIR=$SABNYX_CODE_DIR); the data dir must be its own git repository, separate from the code checkout — refusing to sync" >&2
   exit 1
