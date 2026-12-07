@@ -133,18 +133,24 @@ def ingest_cmd(
 
     changeset = proposal.changeset
     console.print(f"\n[bold]Proposed:[/bold] {escape(changeset.summary)}\n")
+    # What the writer will do with each note, planned in write order: a name
+    # is suffixed when the title is taken, by a file or by an earlier note of
+    # this proposal, and nothing is written for a text that is already there.
+    planned: dict[Path, str] = {}
     for pi in changeset.intake_files:
-        # The name the writer would use now: suffixed when the title is taken,
-        # and no write at all when the same text is already filed.
-        dest, repeat = writers.intake_destination(pi)
-        name = dest.name if dest else f"{slugify(pi.title)}.md"
-        if repeat:
+        dest, repeat = writers.intake_destination(pi, planned)
+        if dest is None:
             console.print(
-                f"  [yellow]= intake[/yellow] {name} ({pi.type}) "
+                f"  [red]! intake[/red] {slugify(pi.title)}.md ({pi.type}) "
+                "[dim]no free filename; will not be written[/dim]"
+            )
+        elif repeat:
+            console.print(
+                f"  [yellow]= intake[/yellow] {dest.name} ({pi.type}) "
                 "[dim]same text already filed; will be skipped[/dim]"
             )
         else:
-            console.print(f"  [green]+ intake[/green] {name} ({pi.type})")
+            console.print(f"  [green]+ intake[/green] {dest.name} ({pi.type})")
         console.print(f"    [dim]{escape(pi.description)}[/dim]")
     for ob in changeset.observations:
         console.print(f"  [yellow]+ observation[/yellow] ({ob.category}) {slugify(ob.title)}")

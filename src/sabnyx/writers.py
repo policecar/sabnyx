@@ -68,7 +68,9 @@ def _intake_text(path: Path) -> str:
     return "\n".join(lines).strip()
 
 
-def intake_destination(pi: ProposedIntake) -> tuple[Path | None, bool]:
+def intake_destination(
+    pi: ProposedIntake, planned: dict[Path, str] | None = None
+) -> tuple[Path | None, bool]:
     """Where write_intake would put `pi` right now, without writing:
     ``(path, repeat)``.
 
@@ -77,6 +79,11 @@ def intake_destination(pi: ProposedIntake) -> tuple[Path | None, bool]:
     and nothing would be written. Otherwise `path` is the first free of
     `slug`, `slug-2` .. `slug-99`, or None when all are taken. Previews call
     this so the operator approves the name that will be used.
+
+    A preview of several notes passes one `planned` dict to every call, in
+    the order the notes will be written. It stands in for the writes that
+    have not happened yet: a name given to an earlier note counts as taken
+    with that note's text, and a new destination is added to it.
 
     "Same text" is the heading and body only (see `_intake_text`): frontmatter
     and the provenance trailer are not compared. Identical prose captured from
@@ -94,10 +101,15 @@ def intake_destination(pi: ProposedIntake) -> tuple[Path | None, bool]:
     # promotion moves intake files away and leaves gaps in the suffixes.
     for name in (slug, *(f"{slug}-{n}" for n in range(2, _MAX_SUFFIX + 1))):
         candidate = paths.INTAKE / f"{name}.md"
-        if not candidate.exists():
+        if planned is not None and candidate in planned:
+            if planned[candidate] == same:
+                return candidate, True
+        elif not candidate.exists():
             free = free or candidate
         elif _intake_text(candidate) == same:
             return candidate, True
+    if planned is not None and free is not None:
+        planned[free] = same
     return free, False
 
 
