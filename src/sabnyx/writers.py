@@ -68,6 +68,39 @@ def _intake_text(path: Path) -> str:
     return "\n".join(lines).strip()
 
 
+def intake_destination(pi: ProposedIntake) -> tuple[Path | None, bool]:
+    """Where write_intake would put `pi` right now, without writing:
+    ``(path, repeat)``.
+
+    `repeat` is true when an intake file under the title's name (or one of
+    its `-N` variants) already holds the same text; `path` is then that file
+    and nothing would be written. Otherwise `path` is the first free of
+    `slug`, `slug-2` .. `slug-99`, or None when all are taken. Previews call
+    this so the operator approves the name that will be used.
+
+    "Same text" is the heading and body only (see `_intake_text`): frontmatter
+    and the provenance trailer are not compared. Identical prose captured from
+    two different sources is therefore one intake note, attributed to the
+    source that filed it first; the later source stays in vault/sources/ and
+    the ledger, and its `intake.skipped` event names the note.
+    """
+    slug = slugify(pi.title)
+    text = f"# {pi.title}\n\n{pi.body.strip()}"
+    # Compared as _intake_text reads a file back: read_text and splitlines
+    # rewrite CRLF, form feeds and Unicode line separators.
+    same = "\n".join(text.splitlines()).strip()
+    free = None
+    # Every taken name is compared, not only those before the first free one:
+    # promotion moves intake files away and leaves gaps in the suffixes.
+    for name in (slug, *(f"{slug}-{n}" for n in range(2, _MAX_SUFFIX + 1))):
+        candidate = paths.INTAKE / f"{name}.md"
+        if not candidate.exists():
+            free = free or candidate
+        elif _intake_text(candidate) == same:
+            return candidate, True
+    return free, False
+
+
 def write_intake(
     pi: ProposedIntake,
     *,
@@ -90,26 +123,17 @@ def write_intake(
     """
     slug = slugify(pi.title)
     text = f"# {pi.title}\n\n{pi.body.strip()}"
-    names = [slug, *(f"{slug}-{n}" for n in range(2, _MAX_SUFFIX + 1))]
-    path = None
-    # Compared as _intake_text reads a file back: read_text and splitlines
-    # rewrite CRLF, form feeds and Unicode line separators.
-    same = "\n".join(text.splitlines()).strip()
-    # Every taken name is compared, not only those before the first free one:
-    # promotion moves intake files away and leaves gaps in the suffixes.
-    for candidate in (paths.INTAKE / f"{name}.md" for name in names):
-        if not candidate.exists():
-            path = path or candidate
-        elif _intake_text(candidate) == same:
-            rel = str(candidate.relative_to(paths.DATA_ROOT))
-            ledger.append_event(
-                kind="intake.skipped",
-                actor=actor,
-                subject=rel,
-                payload={"reason": "duplicate", "slug": slug},
-            )
-            console.print(f"  [yellow]skip (same text already filed)[/yellow] {rel}")
-            return WriteOutcome("exists", candidate)
+    path, repeat = intake_destination(pi)
+    if path is not None and repeat:
+        rel = str(path.relative_to(paths.DATA_ROOT))
+        ledger.append_event(
+            kind="intake.skipped",
+            actor=actor,
+            subject=rel,
+            payload={"reason": "duplicate", "slug": slug},
+        )
+        console.print(f"  [yellow]skip (same text already filed)[/yellow] {rel}")
+        return WriteOutcome("exists", path)
     if path is None:
         return _invalid(
             f"no free filename: {slug}.md and -2 .. -{_MAX_SUFFIX} are all taken",
