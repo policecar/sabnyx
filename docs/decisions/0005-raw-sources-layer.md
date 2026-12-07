@@ -26,6 +26,12 @@ Add `vault/sources/` for retained immutable artifacts:
   - Knowledge files reference their source via the reserved syntax
     (docs/reserved-syntax.md): `<!-- source-id:sabnyx-sources:<file> -->`.
   - Capped at 600k chars per artifact (defensive; well under context).
+  - Text only, also inside a fetched page: the payload of an embedded
+    base64 `data:` URI (an inlined image or font) is replaced by a marker
+    that records its length, before the cap is applied
+    (`sources.strip_data_uris`). Otherwise the cap falls inside the first
+    images of an image-heavy page and most of its text is lost. Apart from
+    that, a fetched body is stored as served. (Amended 2026-12.)
 
 `ingest` captures every source here before extraction. Nothing else
 writes to the directory.
