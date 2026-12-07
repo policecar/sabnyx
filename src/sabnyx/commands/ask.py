@@ -83,7 +83,11 @@ def ask_cmd(question: str, role: ModelRole | None, capture_flag: bool | None, ye
     pi = answer.capture
     dest, repeat = writers.intake_destination(pi)
     name = dest.name if dest else f"{slugify(pi.title)}.md"
-    note = " [dim]same text already filed; nothing new will be written[/dim]" if repeat else ""
+    note = ""
+    if dest is None:
+        note = " [dim]no free filename; will not be written[/dim]"
+    elif repeat:
+        note = " [dim]same text already filed; nothing new will be written[/dim]"
     console.print(
         f"\n[bold]capture proposed:[/bold] {name} ({pi.type}){note}\n"
         f"  [dim]{escape(pi.description)}[/dim]"
