@@ -21,7 +21,7 @@ from rich.console import Console
 from rich.markdown import Markdown
 from rich.markup import escape
 
-from .. import llm, services
+from .. import llm, services, writers
 from ..paths import ensure_tree
 from ..schemas import ModelRole
 from ..util import slugify
@@ -81,8 +81,11 @@ def ask_cmd(question: str, role: ModelRole | None, capture_flag: bool | None, ye
         return
 
     pi = answer.capture
+    dest, repeat = writers.intake_destination(pi)
+    name = dest.name if dest else f"{slugify(pi.title)}.md"
+    note = " [dim]same text already filed; nothing new will be written[/dim]" if repeat else ""
     console.print(
-        f"\n[bold]capture proposed:[/bold] {slugify(pi.title)}.md ({pi.type})\n"
+        f"\n[bold]capture proposed:[/bold] {name} ({pi.type}){note}\n"
         f"  [dim]{escape(pi.description)}[/dim]"
     )
     accept = capture_flag is True or yes or click.confirm("file into intake/?", default=True)

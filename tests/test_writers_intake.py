@@ -244,6 +244,23 @@ def test_a_suffixed_capture_does_not_pass_the_duplicate_slug_gate(tmp_vault, mon
     assert _intake_names(tmp_vault) == ["some-article-2.md", "some-article.md"]
 
 
+def test_intake_destination_says_what_a_write_would_do(tmp_vault):
+    """Previews (ingest --dry-run, the approval prompts) ask the writer where
+    a proposal would land, so the operator approves the name that is written:
+    a suffixed one, or none when the text is already filed."""
+    from sabnyx.writers import intake_destination
+
+    intake = tmp_vault["INTAKE"]
+    assert intake_destination(_pi("monday: budget")) == (intake / "meeting-notes.md", False)
+
+    _write("monday: budget")
+
+    assert intake_destination(_pi("tuesday: hiring")) == (intake / "meeting-notes-2.md", False)
+    assert intake_destination(_pi("monday: budget")) == (intake / "meeting-notes.md", True)
+    assert _intake_names(tmp_vault) == ["meeting-notes.md"]  # asking writes nothing
+    assert _events("intake.skipped") == []
+
+
 def _capture_article(body: str):
     return write_intake(
         ProposedIntake(
