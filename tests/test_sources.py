@@ -102,3 +102,79 @@ def test_fetch_url_rejects_file_scheme_without_network(monkeypatch) -> None:
     monkeypatch.setattr(sources.urllib.request, "build_opener", _boom)
     with pytest.raises(RuntimeError, match="could not fetch"):
         sources.fetch_url("file:///etc/passwd")
+
+
+# -- embedded base64 data ---------------------------------------------------------------
+
+
+_PNG = "iVBORw0KGgo" + "A" * 50_000  # one embedded image, as a page inlines it
+
+
+def test_strip_data_uris_removes_an_embedded_image_and_says_so() -> None:
+    page = f'<p>before</p><img src="data:image/png;base64,{_PNG}" alt="chart"><p>after</p>'
+
+    out = sources.strip_data_uris(page)
+
+    assert out == (
+        '<p>before</p><img src="data:image/png;base64,'
+        f'[sabnyx: {len(_PNG)} base64 chars removed]" alt="chart"><p>after</p>'
+    )
+
+
+def test_strip_data_uris_keeps_the_text_of_an_image_heavy_page() -> None:
+    """A long article with inlined images was cut at MAX_SOURCE_CHARS in the
+    middle of its image bytes: the model got a prompt that was almost all
+    base64 and a fraction of the words (or the provider refused the prompt)."""
+    images = "".join(f'<img src="data:image/jpeg;base64,{_PNG}">' for _ in range(20))
+    page = f"<h1>title</h1>{images}<p>the last paragraph</p>"
+    assert len(page) > sources.MAX_SOURCE_CHARS
+
+    out = sources.strip_data_uris(page)
+
+    assert len(out) < 2_000
+    assert out.endswith("<p>the last paragraph</p>")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a short one is left alone: data:text/plain;base64,SGVsbG8gd29ybGQ=",
+        '<img src="data:image/svg+xml;utf8,<svg xmlns=...>' + "x" * 1000 + '</svg>">',
+        "prose that merely says base64, " + "A" * 1000,
+        "no data here at all",
+    ],
+    ids=["short-payload", "not-base64", "no-data-scheme", "plain"],
+)
+def test_strip_data_uris_leaves_everything_else(text: str) -> None:
+    assert sources.strip_data_uris(text) == text
+
+
+def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
+    """Both channels fetch through fetch_url, so what is captured, capped and
+    sent to the model is the page without its embedded binaries."""
+    body = f'<p>words</p><img src="data:image/png;base64,{_PNG}"><p>more words</p>'
+
+    class _Resp:
+        headers = type("H", (), {"get_content_charset": staticmethod(lambda: "utf-8")})()
+
+        def read(self, n: int) -> bytes:
+            return body.encode()[:n]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc) -> None:
+            return None
+
+    class _Opener:
+        def open(self, req, timeout):
+            return _Resp()
+
+    monkeypatch.setattr(sources, "_guard_url", lambda url: None)
+    monkeypatch.setattr(sources.urllib.request, "build_opener", lambda *handlers: _Opener())
+
+    text = sources.fetch_url("https://example.net/article")
+
+    assert _PNG not in text
+    assert text.startswith("<p>words</p>")
+    assert text.endswith("<p>more words</p>")

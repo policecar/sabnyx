@@ -13,6 +13,7 @@ import contextlib
 import hashlib
 import ipaddress
 import os
+import re
 import secrets
 import socket
 import urllib.error
@@ -118,9 +119,30 @@ class _GuardedRedirectHandler(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+# A base64 `data:` URI with a payload long enough to be an embedded file. A
+# short one (an example in prose, a 1x1 pixel) is left as it is.
+_DATA_URI = re.compile(r"(data:[\w.+/-]{0,80}(?:;[\w.+=-]{1,80})*;base64,)([A-Za-z0-9+/=]{200,})")
+
+
+def strip_data_uris(text: str) -> str:
+    """Replace the payload of every embedded base64 `data:` URI with a marker
+    that keeps its length.
+
+    A page that inlines its images is mostly image bytes (one 6,800-word
+    article: 3.4M characters, 55k without them). Sources are text only (ADR
+    0005), and the MAX_SOURCE_CHARS cap would otherwise fall in the middle of
+    the first images: the model would get base64 and a fraction of the words,
+    or the provider would refuse the prompt.
+    """
+    return _DATA_URI.sub(
+        lambda m: f"{m.group(1)}[sabnyx: {len(m.group(2))} base64 chars removed]", text
+    )
+
+
 def fetch_url(url: str, timeout: int = 30) -> str:
-    """Fetch a URL's raw body as text. No HTML parsing — the model reads
-    markup fine, and the raw artifact is the point.
+    """Fetch a URL's body as text. No HTML parsing — the model reads markup
+    fine, and the artifact as served is the point. The one edit is
+    `strip_data_uris`: embedded binaries are not text.
 
     Hardened against SSRF: http(s) only, internal/reserved addresses refused,
     redirects re-validated per hop, and the body capped at MAX_FETCH_BYTES.
@@ -134,7 +156,7 @@ def fetch_url(url: str, timeout: int = 30) -> str:
             # read at most MAX_FETCH_BYTES: bounded memory even if the server
             # lies about (or omits) Content-Length.
             raw = resp.read(MAX_FETCH_BYTES)
-        return raw.decode(charset, errors="replace")
+        return strip_data_uris(raw.decode(charset, errors="replace"))
     except (urllib.error.URLError, TimeoutError, ValueError, socket.gaierror) as e:
         raise RuntimeError(f"could not fetch {url}: {e}") from e
 

@@ -64,10 +64,11 @@ ROLE_MODELS: dict[str, dict[str, str]] = {
     "moonshot": {
         # Moonshot / Kimi (OpenAI-compatible). All three roles use the sharp
         # K2 family — the older moonshot-v1 models follow structured-output
-        # instructions poorly. fast/standard share the cheaper K2.5; deep gets
-        # the newest K2.6. Override any with SABNYX_MODEL_FAST/_STANDARD/_DEEP.
-        "fast": "kimi-k2.5",
-        "standard": "kimi-k2.5",
+        # instructions poorly. All three default to K2.6: Moonshot retired
+        # kimi-k2.5 (the earlier fast/standard default), and a retired id is
+        # answered 404. Override any with SABNYX_MODEL_FAST/_STANDARD/_DEEP.
+        "fast": "kimi-k2.6",
+        "standard": "kimi-k2.6",
         "deep": "kimi-k2.6",
     },
 }
@@ -231,6 +232,9 @@ def _charge_budget(purpose: str) -> None:
 
 # Provider statuses worth retrying: rate limit, transient 5xx, Anthropic 529.
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 529})
+# How much of a provider's error body goes into the exception text (and from
+# there into the ledger, which keeps the first 500 characters of a reason).
+_ERROR_BODY_CHARS = 300
 _DEFAULT_RETRIES = 3
 
 
@@ -635,7 +639,20 @@ def _call_openai_compatible(
         # correct under -O and narrows Optional for the type checker below.
         if r is None:  # pragma: no cover - unreachable
             raise RuntimeError("retry loop produced no HTTP response")
-        r.raise_for_status()
+        if r.status_code >= 400:
+            # Not raise_for_status(): its message is the status line only, and
+            # the provider's body is what says why (a retired model id, an
+            # exhausted balance, a prompt over the context window). Callers
+            # ledger this text; it never reaches a chat reply.
+            said = " ".join(r.text.split())
+            if api_key:
+                said = said.replace(api_key, "[redacted]")
+            raise httpx.HTTPStatusError(
+                f"{prov} answered {r.status_code} {r.reason_phrase} for model {model!r} "
+                f"at {r.url}: {said[:_ERROR_BODY_CHARS] or '(empty body)'}",
+                request=r.request,
+                response=r,
+            )
         return r.json()
 
     for attempt in range(_MAX_REPAIR_ATTEMPTS + 1):
