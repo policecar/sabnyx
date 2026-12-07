@@ -131,6 +131,11 @@ def normalize_url(url: str) -> str:
     empty path its `/`. Path, trailing slash and every other parameter are
     kept as written, in order and un-re-encoded: servers may tell them apart.
     Raises ValueError for a URL urlsplit cannot parse.
+
+    Two assumptions, both wrong for some site: that a tracking parameter never
+    changes what the server returns (the normalized URL is the one fetched),
+    and that parameters are separated by `&` only. With `;` as a separator,
+    `?utm_source=a;id=7` is one pair here and is dropped whole, `id=7` with it.
     """
     parts = urllib.parse.urlsplit(url.strip())
     scheme = parts.scheme.lower()

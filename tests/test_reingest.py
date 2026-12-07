@@ -39,10 +39,10 @@ def _model(monkeypatch) -> list[dict]:
     return calls
 
 
-def _ingest(text: str = "monday we set the budget", url: str | None = None):
+def _ingest(text: str = "monday we set the budget", url: str | None = None, title: str = "Budget"):
     return services.ingest_text(
         text=text,
-        title=url or "Budget",
+        title=url or title,
         source_kind="web" if url else "manual",
         source_url=url,
         console=Console(quiet=True),
@@ -103,6 +103,147 @@ def test_a_repeat_is_filed_again_once_the_earlier_note_has_left_intake(tmp_vault
     assert len(calls) == 2
     assert written == []
     assert "still in intake: vault/intake/budget-notes-2.md" in summary
+
+
+def _model_returning(monkeypatch, *changesets: IngestChangeset) -> list[dict]:
+    """The model answers call n with changesets[n] (the last one from then on)."""
+    calls: list[dict] = []
+
+    def fake(**kwargs):
+        calls.append(kwargs)
+        return changesets[min(len(calls), len(changesets)) - 1]
+
+    monkeypatch.setattr(services.llm, "parse_structured", fake)
+    return calls
+
+
+def _note(body: str, title: str = "Budget notes") -> ProposedIntake:
+    return ProposedIntake(type="note", title=title, description=DESCRIPTION, tags=[], body=body)
+
+
+def test_an_observation_left_on_disk_does_not_stop_a_repeat(tmp_vault, monkeypatch):
+    """An ingest writes notes and observations, and an observation file stays
+    on disk after it is resolved. Only a pending intake note means "this
+    source is still waiting"; a resolved observation named in the earlier
+    apply must not block the source for ever."""
+    from sabnyx import writers
+    from sabnyx.schemas import ProposedObservation
+
+    seen = ProposedObservation(
+        category="connection", title="budget relates to hiring", body="Overlap.", involves=[]
+    )
+    first = IngestChangeset(summary="s", intake_files=[_note("one")], observations=[seen])
+    again = IngestChangeset(summary="s", intake_files=[_note("two")])
+    calls = _model_returning(monkeypatch, first, again)
+    _summary, written = _ingest()
+    note, observation = (tmp_vault["DATA_ROOT"] / rel for rel in written)
+    assert observation.parent == tmp_vault["OBSERVATIONS"]
+    note.unlink()
+    writers.transition_observation(observation, kind="done", reason="seen", actor="operator")
+    assert observation.is_file()
+
+    summary, written = _ingest()
+
+    assert len(calls) == 2
+    assert "already ingested" not in summary
+    assert written == ["vault/intake/budget-notes.md"]
+
+
+def test_another_capture_under_the_freed_note_name_does_not_stop_a_repeat(tmp_vault, monkeypatch):
+    """Intake names are reused: once a note is gone, the next capture of that
+    title takes its file name. A file at the old path is then some other
+    note, not this source's pending one."""
+    from sabnyx.writers import write_intake
+
+    calls = _model_returning(
+        monkeypatch,
+        IngestChangeset(summary="s", intake_files=[_note("from the source")]),
+        IngestChangeset(summary="s", intake_files=[_note("from the source, again")]),
+    )
+    _ingest()
+    (tmp_vault["INTAKE"] / "budget-notes.md").unlink()
+    unrelated = write_intake(
+        _note("an unrelated capture with the same title"),
+        actor="sabnyx-ingest",
+        source="manual",
+        console=Console(quiet=True),
+    )
+    assert unrelated.rel == "vault/intake/budget-notes.md"
+
+    summary, written = _ingest()
+
+    assert len(calls) == 2
+    assert "already ingested" not in summary
+    assert written == ["vault/intake/budget-notes-2.md"]
+
+
+def test_a_source_whose_note_was_already_filed_by_another_is_not_paid_for_twice(
+    tmp_vault, monkeypatch
+):
+    """Source B extracts the very text source A already filed, so B's apply
+    writes nothing new. The pending note still stands for B: a repeat of B
+    is stopped and names it, until that note leaves intake."""
+    calls = _model_returning(
+        monkeypatch, IngestChangeset(summary="s", intake_files=[_note("the shared finding")])
+    )
+    _ingest("source a")
+    _summary, written = _ingest("source b", title="Other")
+    assert written == []  # B's note is A's
+    assert len(calls) == 2
+
+    summary, written = _ingest("source b", title="Other")
+
+    assert len(calls) == 2
+    assert written == []
+    assert "still in intake: vault/intake/budget-notes.md" in summary
+
+    (tmp_vault["INTAKE"] / "budget-notes.md").unlink()
+    _summary, written = _ingest("source b", title="Other")
+
+    assert len(calls) == 3
+    assert written == ["vault/intake/budget-notes.md"]
+
+
+def test_a_triaged_note_still_stops_a_repeat(tmp_vault, monkeypatch):
+    """Triage rewrites a pending note's frontmatter. That is still the note
+    this source produced; only its text identifies it."""
+    from sabnyx import fm
+
+    calls = _model(monkeypatch)
+    _ingest()
+    note = tmp_vault["INTAKE"] / "budget-notes-1.md"
+    note.write_text(
+        fm.patch_frontmatter(note.read_text(encoding="utf-8"), {"status": "reviewed"}),
+        encoding="utf-8",
+    )
+
+    summary, written = _ingest()
+
+    assert len(calls) == 1
+    assert written == []
+    assert "still in intake: vault/intake/budget-notes-1.md" in summary
+
+
+def test_an_apply_recorded_without_note_identities_does_not_stop_a_repeat(tmp_vault, monkeypatch):
+    """`ingest.applied` events written before notes were recorded carry only
+    `written` paths. A path alone does not say whose note it is, so such an
+    event stops nothing: the source is extracted, as it was before."""
+    calls = _model(monkeypatch)
+    source = sources.capture(
+        text="monday we set the budget", slug="Budget", actor="sabnyx-ingest", reuse_existing=True
+    )
+    (tmp_vault["INTAKE"] / "budget-notes-0.md").write_text("---\n---\n# old\n", encoding="utf-8")
+    ledger.append_event(
+        kind="ingest.applied",
+        actor="sabnyx-ingest",
+        subject=str(source.relative_to(tmp_vault["DATA_ROOT"])),
+        payload={"written": ["vault/intake/budget-notes-0.md"]},
+    )
+
+    summary, _written = _ingest()
+
+    assert len(calls) == 1
+    assert "already ingested" not in summary
 
 
 def test_new_text_under_a_freed_source_name_is_extracted(tmp_vault, monkeypatch):

@@ -7,6 +7,7 @@ attribute so tests can redirect the vault wholesale.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date
@@ -66,6 +67,16 @@ def _intake_text(path: Path) -> str:
     if lines and lines[-1].startswith("<!-- source-id:"):
         lines.pop()
     return "\n".join(lines).strip()
+
+
+def intake_text_hash(path: Path) -> str | None:
+    """Identity of the note an intake file holds: a hash of its heading and
+    body (`_intake_text`), so it survives a frontmatter edit by triage and
+    changes when the file is replaced by another capture. None when there is
+    no such file or it cannot be read as a note.
+    """
+    text = _intake_text(path)
+    return f"sha256:{hashlib.sha256(text.encode('utf-8')).hexdigest()}" if text else None
 
 
 def intake_destination(pi: ProposedIntake) -> tuple[Path | None, bool]:
