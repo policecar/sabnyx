@@ -115,7 +115,7 @@ torch-free, CPU). Override with `SABNYX_EMBED_MODEL` / `HALBOR_EMBED_MODEL`.
 
 ## Notes
 
-- **Reasoning-model budget.** Kimi `kimi-k2.5`/`k2.6` are reasoning models —
+- **Reasoning-model budget.** Kimi's `kimi-k2.x` models are reasoning models —
   their thinking tokens are billed against `max_tokens`. Too small a budget is
   exhausted mid-reasoning and returns empty content. `verify` was fixed to use a
   budget that fits this (every other command already uses the 16k default). If
