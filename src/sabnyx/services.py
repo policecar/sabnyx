@@ -621,6 +621,11 @@ def apply_ingest(
     intake files that already hold a proposed file's text, so it was skipped)."""
     written: list[str] = []
     duplicates: list[str] = []
+    # The intake notes that stand for this extraction, by path and text
+    # identity: the ones it wrote and the ones already holding a proposed
+    # text. ingest_text reads this back to tell a pending note from a file
+    # that merely has its name (see `writers.intake_text_hash`).
+    notes: dict[str, str | None] = {}
     trailer = f"<!-- source-id:sabnyx-sources:{Path(src_rel).name} -->"
     for pi in proposal.changeset.intake_files:
         intake = writers.write_intake(
@@ -635,6 +640,8 @@ def apply_ingest(
             written.append(intake.rel)
         elif intake.kind == "exists":
             duplicates.append(intake.rel)
+        if intake.path is not None and intake.kind in ("written", "exists"):
+            notes[intake.rel] = writers.intake_text_hash(intake.path)
     outcomes: list[writers.WriteOutcome] = []
     for ob in proposal.changeset.observations:
         out = writers.write_observation(ob, producer="ingest", actor=actor, console=console)
@@ -656,7 +663,7 @@ def apply_ingest(
         kind="ingest.applied",
         actor=actor,
         subject=src_rel,
-        payload={"written": written},
+        payload={"written": written, "notes": notes},
     )
     # One run = one ingest apply (IDD §6): dismissed signals it met are
     # counted once each, after ingest.applied.
@@ -694,8 +701,9 @@ def ingest_text(
     ``(summary, written_paths)``; the summary ends with a line naming any
     proposed file that was not filed because an intake file already holds the
     same text. An identical retained source is reused: if an earlier ingest
-    of it was applied and a note it filed is still in intake, nothing is
-    extracted again and ``ingest.skipped`` is ledgered; otherwise it is
+    of it was applied and a note recorded for it (one it wrote, or one that
+    already held a proposed text) is still in intake with that text, nothing
+    is extracted again and ``ingest.skipped`` is ledgered; otherwise it is
     extracted (a retry, or a deliberate repeat). If extraction fails, the
     artifact remains intact and an ``ingest.failed`` event records the failed
     derivation.
@@ -716,27 +724,36 @@ def ingest_text(
     src_rel = str(src_path.relative_to(paths.DATA_ROOT))
     # The capture above reuses an identical source so that a failed or declined
     # extraction can be retried (ADR 0005). One that succeeded is not paid for
-    # again while a note it filed is still in intake: that is a double
-    # delivery. Once the note was promoted, rejected or deleted, the same
-    # message is a new request and is extracted again.
-    # Found by the source's file name, so only an apply after the name's
-    # latest capture counts: `capture` ledgers `source.captured` only when it
-    # publishes new bytes, e.g. under a name a removed source left free.
-    filed: list[str] = []
+    # again while a note that stands for it is still in intake: that is a
+    # double delivery. Once the note was promoted, rejected or deleted, the
+    # same message is a new request and is extracted again.
+    #
+    # "Stands for it" is what `ingest.applied` recorded: each note the
+    # extraction wrote or found already filed, with the hash of its text. A
+    # file at that path with another text is a different capture that reused
+    # the name; observations are not notes and are not recorded. Only an apply
+    # after the source name's latest capture counts: `capture` ledgers
+    # `source.captured` when it publishes new bytes, e.g. under a name a
+    # removed source left free.
+    notes: dict[str, str | None] = {}
     for e in ledger.replay():
         if e.subject != src_rel:
             continue
         if e.kind == "source.captured":
-            filed = []
+            notes = {}
         elif e.kind == "ingest.applied":
-            filed += e.payload.get("written") or []
-    waiting = [rel for rel in dict.fromkeys(filed) if (paths.DATA_ROOT / rel).is_file()]
+            notes.update(e.payload.get("notes") or {})
+    waiting = [
+        rel
+        for rel, text_hash in notes.items()
+        if text_hash and writers.intake_text_hash(paths.DATA_ROOT / rel) == text_hash
+    ]
     if waiting:
         ledger.append_event(
             kind="ingest.skipped",
             actor=actor,
             subject=src_rel,
-            payload={"reason": "already_applied"},
+            payload={"reason": "already_applied", "notes": waiting},
         )
         return f"already ingested as {src_rel} (still in intake: {', '.join(waiting)}).", []
     try:
