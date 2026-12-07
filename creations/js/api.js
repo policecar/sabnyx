@@ -16,7 +16,9 @@
 //
 // Contract (see creations/README.md):
 //   POST /ingest {text} -> {text, filed:[...]}
-//   POST /ask    {text} -> {text, cited:[...]}
+//   POST /ask    {text} -> {text, cited:[...]}  plus one of captured,
+//                           already_captured (path) or capture_error (text)
+//                           when the answer proposed a capture
 //   GET  /status        -> {intake, atlas, observations}
 
 // Same origin by default — correct when the server runs with

@@ -242,3 +242,84 @@ def test_a_suffixed_capture_does_not_pass_the_duplicate_slug_gate(tmp_vault, mon
 
     assert atlas() == ["some-article.md"]
     assert _intake_names(tmp_vault) == ["some-article-2.md", "some-article.md"]
+
+
+def test_intake_destination_says_what_a_write_would_do(tmp_vault):
+    """Previews (ingest --dry-run, the approval prompts) ask the writer where
+    a proposal would land, so the operator approves the name that is written:
+    a suffixed one, or none when the text is already filed."""
+    from sabnyx.writers import intake_destination
+
+    intake = tmp_vault["INTAKE"]
+    assert intake_destination(_pi("monday: budget")) == (intake / "meeting-notes.md", False)
+
+    _write("monday: budget")
+
+    assert intake_destination(_pi("tuesday: hiring")) == (intake / "meeting-notes-2.md", False)
+    assert intake_destination(_pi("monday: budget")) == (intake / "meeting-notes.md", True)
+    assert _intake_names(tmp_vault) == ["meeting-notes.md"]  # asking writes nothing
+    assert _events("intake.skipped") == []
+
+
+def _capture_article(body: str):
+    return write_intake(
+        ProposedIntake(
+            type="bookmark", title="Shared title", description=DESCRIPTION, tags=[], body=body
+        ),
+        actor="sabnyx-ingest",
+        source="web",
+        source_url="https://example.com/a",
+        console=QUIET,
+    )
+
+
+def _tend(monkeypatch) -> None:
+    from click.testing import CliRunner
+
+    from sabnyx.commands import tend as tend_mod
+
+    monkeypatch.setenv("SABNYX_TRUSTED_SOURCES", "sabnyx-ingest")
+    result = CliRunner().invoke(
+        tend_mod.tend_cmd, ["--no-reweave", "--no-health"], catch_exceptions=False
+    )
+    assert result.exit_code == 0, result.output
+
+
+def _atlas_names(tmp_vault) -> list[str]:
+    return sorted(p.name for p in tmp_vault["ATLAS"].rglob("*.md"))
+
+
+def test_two_captures_of_a_title_in_one_run_give_one_atlas_page(tmp_vault, monkeypatch):
+    """Both captures are in intake when tend runs. `shared-title-2.md` sorts
+    before `shared-title.md`, so the suffixed one was promoted first (its
+    title was not in atlas yet) and the plain one after it (its stem was not
+    in atlas either): two atlas pages for one title. Whichever goes first,
+    the other must be held."""
+    _capture_article("first read")
+    _capture_article("second read")
+    assert _intake_names(tmp_vault) == ["shared-title-2.md", "shared-title.md"]
+
+    _tend(monkeypatch)
+
+    assert len(_atlas_names(tmp_vault)) == 1
+    assert len(_intake_names(tmp_vault)) == 1
+
+
+def test_a_capture_is_held_when_its_title_is_in_atlas_under_a_suffix(tmp_vault, monkeypatch):
+    """A suffixed capture can reach atlas on its own (the plain one was
+    discarded or is still waiting). A later capture of the title then gets
+    the plain name back, and its stem is not in atlas: the page it would
+    duplicate is `shared-title-2.md`."""
+    _capture_article("first read")
+    second = _capture_article("second read")
+    (tmp_vault["INTAKE"] / "shared-title.md").unlink()  # the operator discarded it
+    _tend(monkeypatch)
+    assert _atlas_names(tmp_vault) == ["shared-title-2.md"]
+    assert second.rel == "vault/intake/shared-title-2.md"
+
+    third = _capture_article("third read")
+    assert third.rel == "vault/intake/shared-title.md"
+    _tend(monkeypatch)
+
+    assert _atlas_names(tmp_vault) == ["shared-title-2.md"]
+    assert _intake_names(tmp_vault) == ["shared-title.md"]

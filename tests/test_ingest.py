@@ -160,6 +160,37 @@ def _run_ingest(tmp_vault, monkeypatch, args, input_text="some source text\n"):
     return result, calls
 
 
+def _file_canned_note(body: str) -> None:
+    from rich.console import Console
+
+    from sabnyx.writers import write_intake
+
+    note = CANNED.intake_files[0].model_copy(update={"body": body})
+    write_intake(note, actor="sabnyx-ingest", source="manual", console=Console(quiet=True))
+
+
+def test_preview_names_the_suffixed_file_when_the_title_is_taken(tmp_vault, monkeypatch):
+    """The preview is what the operator approves: it must show the name the
+    writer will use, not the title's plain slug."""
+    _file_canned_note("an earlier note under the same title")
+
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "T", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "+ intake markdown-first-publishing-2.md (thought)" in result.output
+
+
+def test_preview_says_when_the_text_is_already_filed(tmp_vault, monkeypatch):
+    _file_canned_note(CANNED.intake_files[0].body)
+
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "T", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "= intake markdown-first-publishing.md (thought)" in result.output
+    assert "same text already filed" in result.output
+    assert "+ intake" not in result.output
+
+
 def test_ingest_stdin_applies_changeset(tmp_vault, monkeypatch):
     result, calls = _run_ingest(
         tmp_vault,
