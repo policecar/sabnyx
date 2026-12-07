@@ -40,12 +40,14 @@ trips.
 from __future__ import annotations
 
 import contextlib
+import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import TracebackType
 
 import click
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from .. import context, fm, ledger, llm, tend_detectors, util, writers
@@ -60,34 +62,45 @@ from ..services import (
 
 
 def _atlas_slugs() -> set[str]:
-    """All slugs currently in atlas/ (case-insensitive)."""
-    return {p.stem.lower() for p in ATLAS.rglob("*.md") if p.is_file()}
+    """Every name gate 5 treats as taken in atlas/ (lowercase): each page's
+    stem, and for a page promoted from a suffixed capture also the title it
+    stands for (see `_title_slug`)."""
+    pages = [p for p in ATLAS.rglob("*.md") if p.is_file()]
+    return {p.stem.lower() for p in pages} | {_title_slug(p) for p in pages}
 
 
 def _intake_files() -> list[Path]:
     return sorted(p for p in INTAKE.glob("*.md") if p.is_file())
 
 
-def _gate5_slug(p: Path, atlas_slugs: set[str]) -> str:
-    """The slug gate 5 (no atlas page under this slug yet) checks for `p`.
+_SUFFIXED_STEM = re.compile(r"(.+)-\d+")
 
-    write_intake files a capture whose title is taken under `slug-N`, so the
-    stem alone would let a second capture of a title past the gate once the
-    first is in atlas. For a file named `<title slug>-N`, where the title is
-    the body's heading as write_intake writes it, the title's slug is checked
-    when atlas holds it. Any other file is checked by its stem, as before.
+
+def _title_slug(p: Path) -> str:
+    """The title a capture or page stands for, as a slug: what gate 5 (one
+    atlas page per title) compares, whichever file is looked at first.
+
+    write_intake files a capture whose title is taken as `<title slug>-N`, and
+    promotion keeps the file name. For a file so named whose body still opens
+    with that title as its heading, this is the title's slug; for any other
+    file (hand-named, heading edited, unreadable) it is the stem, which is all
+    the gate compared before suffixes existed. Only suffixed files are read.
     """
     stem = p.stem.lower()
+    suffixed = _SUFFIXED_STEM.fullmatch(stem)
+    if suffixed is None:
+        return stem
     try:
         _meta, body = fm.split_text(p.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return stem
-    heading = body.lstrip().split("\n", 1)[0]
-    if not heading.startswith("# "):
-        return stem
-    title = util.slugify(heading[2:])
-    suffixed = stem.startswith(f"{title}-") and stem[len(title) + 1 :].isdigit()
-    return title if suffixed and title in atlas_slugs else stem
+    # The heading is the first line of content: promotion puts provenance
+    # comments (`<!-- source-url: ... -->`) above it.
+    lines = (ln for ln in body.splitlines() if ln.strip() and not ln.startswith("<!--"))
+    heading = next(lines, "")
+    if heading.startswith("# ") and util.slugify(heading[2:]) == suffixed.group(1):
+        return suffixed.group(1)
+    return stem
 
 
 def _ledger_memory() -> tuple[dict[str, str | None], dict[str, datetime]]:
@@ -435,21 +448,23 @@ def tend_cmd(
         try:
             meta, _body, kind = fm.load(p)
         except fm.FrontmatterError as e:
-            console.print(f"  [red]skip (invalid)[/red] {p.name}: {e.errors}")
+            console.print(f"  [red]skip (invalid)[/red] {escape(p.name)}: {escape(str(e.errors))}")
             deferred.append(p)
             continue
         except Exception as e:
             # Per-file robustness: one unreadable file must not abort the run.
-            console.print(f"  [red]skip (unreadable)[/red] {p.name}: {e}")
+            console.print(f"  [red]skip (unreadable)[/red] {escape(p.name)}: {escape(str(e))}")
             deferred.append(p)
             continue
 
+        # Gate 5 holds a capture whose own name or whose title is taken.
+        names = {p.stem.lower(), _title_slug(p)}
         decision: AutoPromoteDecision = auto_promote_decision(
             meta,
             kind,
             trusted=trusted,
             atlas_slugs=atlas_slugs,
-            source_slug=_gate5_slug(p, atlas_slugs),
+            source_slug=min(names & atlas_slugs, default=p.stem.lower()),
         )
 
         if decision.promotable:
@@ -463,16 +478,17 @@ def tend_cmd(
                     promote_file(p, decision.atlas_type, actor=ACTOR_TEND)
                     auto_promoted.append(p)
                     # Update atlas_slugs so subsequent files in this run don't
-                    # get false-positive "no duplicate" passes.
-                    atlas_slugs.add(p.stem.lower())
+                    # get false-positive "no duplicate" passes: another
+                    # capture of this title may be next, under either name.
+                    atlas_slugs |= names
                 except Exception as e:
-                    console.print(f"  [red]promote failed:[/red] {e}")
+                    console.print(f"  [red]promote failed:[/red] {escape(str(e))}")
                     deferred.append(p)
             else:
                 auto_promoted.append(p)
         else:
             reason_str = "; ".join(decision.reasons) if decision.reasons else "no reason"
-            console.print(f"  [dim]defer[/dim] {p.name}  ({reason_str})")
+            console.print(f"  [dim]defer[/dim] {escape(p.name)}  ({escape(reason_str)})")
             deferred.append(p)
 
     console.print(
@@ -535,7 +551,9 @@ def tend_cmd(
                 for item in batch.items:
                     path = slug_to_path.get(item.slug.lower())
                     if path is None:
-                        console.print(f"  [yellow]unknown slug from LLM:[/yellow] {item.slug!r}")
+                        console.print(
+                            f"  [yellow]unknown slug from LLM:[/yellow] {escape(repr(item.slug))}"
+                        )
                         continue
 
                     if item.action == "promote" and item.atlas_type:
@@ -551,7 +569,7 @@ def tend_cmd(
                             # Fail closed: provenance can't be established from
                             # invalid frontmatter, and promote_file would refuse
                             # the file anyway. Report and continue (M3 contract).
-                            console.print(f"  [red]promote failed:[/red] {e}")
+                            console.print(f"  [red]promote failed:[/red] {escape(str(e))}")
                             _record_triage_decision(
                                 path,
                                 slug=item.slug,
@@ -565,8 +583,8 @@ def tend_cmd(
                         trusted_provenance = source_agent in trusted
                         if not trusted_provenance and yes:
                             console.print(
-                                f"  [yellow]skip promote[/yellow] {item.slug}: untrusted "
-                                f"provenance (source_agent={source_agent!r}; operator review "
+                                f"  [yellow]skip promote[/yellow] {escape(item.slug)}: untrusted "
+                                f"provenance (source_agent={escape(repr(source_agent))}; operator review "
                                 f"needed)"
                             )
                             _record_triage_decision(
@@ -584,9 +602,10 @@ def tend_cmd(
                         # contains duplicate-slug deferrals, and the triage
                         # prompt never sees the atlas index — never let the
                         # LLM overwrite an existing atlas file.
-                        if _gate5_slug(path, atlas_slugs) in atlas_slugs:
+                        names = {path.stem.lower(), _title_slug(path)}
+                        if names & atlas_slugs:
                             console.print(
-                                f"  [yellow]skip promote[/yellow] {item.slug}: slug already "
+                                f"  [yellow]skip promote[/yellow] {escape(item.slug)}: slug already "
                                 f"exists in atlas (kept in intake)"
                             )
                             _record_triage_decision(
@@ -599,8 +618,8 @@ def tend_cmd(
                             decided.add(path)
                             continue
                         console.print(
-                            f"  [bold]LLM promote[/bold] {item.slug} → {item.atlas_type}  "
-                            f"[dim]({item.reason})[/dim]"
+                            f"  [bold]LLM promote[/bold] {escape(item.slug)} → {item.atlas_type}  "
+                            f"[dim]({escape(item.reason)})[/dim]"
                         )
                         aborted = False
                         try:
@@ -646,9 +665,9 @@ def tend_cmd(
                         try:
                             promote_file(path, item.atlas_type, actor=ACTOR_TEND)
                             llm_triaged += 1
-                            atlas_slugs.add(path.stem.lower())
+                            atlas_slugs |= names
                         except Exception as e:
-                            console.print(f"  [red]promote failed:[/red] {e}")
+                            console.print(f"  [red]promote failed:[/red] {escape(str(e))}")
                             _record_triage_decision(
                                 path,
                                 slug=item.slug,
@@ -659,11 +678,13 @@ def tend_cmd(
                             decided.add(path)
                     elif item.action in ("keep", "discard"):
                         if item.action == "keep":
-                            console.print(f"  [dim]keep[/dim] {item.slug}  ({item.reason})")
+                            console.print(
+                                f"  [dim]keep[/dim] {escape(item.slug)}  ({escape(item.reason)})"
+                            )
                         else:
                             console.print(
-                                f"  [yellow]discard (noted, not deleted)[/yellow] {item.slug}  "
-                                f"({item.reason})"
+                                f"  [yellow]discard (noted, not deleted)[/yellow] "
+                                f"{escape(item.slug)}  ({escape(item.reason)})"
                             )
                         # Persist the decision (DEC-02: note it, do not delete) so
                         # unattended runs leave a record, not just console output.

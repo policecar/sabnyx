@@ -24,8 +24,9 @@ from pathlib import Path
 
 import click
 from rich.console import Console
+from rich.markup import escape
 
-from .. import llm, services, sources
+from .. import llm, services, sources, writers
 from ..paths import DATA_ROOT, ensure_tree
 from ..schemas import ModelRole
 from ..util import slugify
@@ -132,10 +133,20 @@ def ingest_cmd(
     )
 
     changeset = proposal.changeset
-    console.print(f"\n[bold]Proposed:[/bold] {changeset.summary}\n")
+    console.print(f"\n[bold]Proposed:[/bold] {escape(changeset.summary)}\n")
     for pi in changeset.intake_files:
-        console.print(f"  [green]+ intake[/green] {slugify(pi.title)}.md ({pi.type})")
-        console.print(f"    [dim]{pi.description}[/dim]")
+        # The name the writer would use now: suffixed when the title is taken,
+        # and no write at all when the same text is already filed.
+        dest, repeat = writers.intake_destination(pi)
+        name = dest.name if dest else f"{slugify(pi.title)}.md"
+        if repeat:
+            console.print(
+                f"  [yellow]= intake[/yellow] {name} ({pi.type}) "
+                "[dim]same text already filed; will be skipped[/dim]"
+            )
+        else:
+            console.print(f"  [green]+ intake[/green] {name} ({pi.type})")
+        console.print(f"    [dim]{escape(pi.description)}[/dim]")
     for ob in changeset.observations:
         console.print(f"  [yellow]+ observation[/yellow] ({ob.category}) {slugify(ob.title)}")
     if not changeset.intake_files and not changeset.observations:
