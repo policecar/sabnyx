@@ -164,7 +164,7 @@ All AI calls go through **one door** with three layers of indirection:
 
 ```
 role        →     model            →    provider
-(fast/          (kimi-k2.5,           (moonshot/Kimi,
+(fast/          (kimi-k2.6,           (moonshot/Kimi,
  standard/       claude-opus-4-8,      anthropic,
  deep)           …)                    openrouter, …)
 ```
