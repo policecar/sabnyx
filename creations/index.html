@@ -183,6 +183,12 @@
           try {
             var res = mode === "ask" ? await api.ask(text) : await api.ingest(text);
             var reply = res.text || "(no response)";
+            // /ask may also file the answer into intake; say what happened to
+            // it, as the Telegram reply does (the text alone does not).
+            if (res.captured) reply += "\n\n(captured to " + res.captured + ")";
+            else if (res.already_captured)
+              reply += "\n\n(already captured as " + res.already_captured + ")";
+            else if (res.capture_error) reply += "\n\n(" + res.capture_error + ")";
             log(reply);
             refreshStatus();
           } catch (e) {
