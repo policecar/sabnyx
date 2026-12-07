@@ -757,3 +757,81 @@ def test_tilde_in_code_dir_is_expanded_too(tmp_path):
 
     assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
     assert "code dir not found" not in result.stderr
+
+
+_unenterable_dir_needs_non_root = pytest.mark.skipif(
+    os.geteuid() == 0, reason="chmod 000 does not stop root from entering a directory"
+)
+
+
+@_unenterable_dir_needs_non_root
+def test_unenterable_code_dir_stops_before_tend(tmp_path):
+    """The code dir exists (so the `-d` check passes) but cannot be entered
+    when tend is due. `cd ... && uv run sabnyx tend` let `set -e` ignore the
+    failed `cd`: tend was skipped, the script went on to commit and push
+    whatever was in the vault, and exited 0 -- a heartbeat reporting success
+    without ever running tend. It must stop, say why, and publish nothing."""
+    ctx = _setup(tmp_path)
+    vault, hub, code = ctx["vault"], ctx["hub"], ctx["code"]
+    hub_before = _git("rev-parse", "main", cwd=hub).stdout.strip()
+    # An uncommitted vault edit: what a run that skipped tend would publish.
+    (vault / "vault" / "atlas" / "x.md").write_text("# x\n\nlocal edit\n", encoding="utf-8")
+    code.chmod(0o000)
+    try:
+        result = _run_script(ctx["env"])
+    finally:
+        code.chmod(0o755)
+
+    detail = f"stdout={result.stdout!r} stderr={result.stderr!r}\nhub log:\n{_hub_log(hub)}"
+    assert result.returncode == 1, detail
+    assert f"sabnyx-sync-tend: cannot enter code dir {code}" in result.stderr, detail
+    assert not ctx["tend_calls"].exists(), detail
+    assert _git("rev-parse", "main", cwd=hub).stdout.strip() == hub_before, detail
+
+
+def _write_fake_uv_that_locks_out_the_vault(shim_dir: Path) -> None:
+    """A fake `uv` whose tend step leaves the data dir unenterable, so the
+    script's `cd` back into the vault after tend fails."""
+    uv = shim_dir / "uv"
+    uv.write_text(
+        '#!/usr/bin/env bash\nset -euo pipefail\nchmod 000 "${SABNYX_DATA_DIR:?}"\n',
+        encoding="utf-8",
+    )
+    uv.chmod(0o755)
+
+
+@_unenterable_dir_needs_non_root
+def test_unenterable_data_dir_after_tend_never_commits_the_code_repo(tmp_path):
+    """After tend the script `cd`s back into the vault to stage, commit and
+    push. With `cd ... && git add`, a failed `cd` left the script in the
+    code checkout, and the following `git commit` and `git push` ran there:
+    staged work in the code repository was committed and pushed by a cron
+    job -- what the script's header says must never happen. It must stop
+    before any git command runs outside the vault."""
+    ctx = _setup(tmp_path)
+    vault, code = ctx["vault"], ctx["code"]
+    code_hub = tmp_path / "code-hub"
+    subprocess.run(["git", "init", "-q", "-b", "main", "--bare", str(code_hub)], check=True)
+    _git("init", "-q", "-b", "main", cwd=code)
+    (code / "README.md").write_text("code\n", encoding="utf-8")
+    _git("add", "-A", cwd=code)
+    _git("commit", "-q", "-m", "code initial", cwd=code)
+    _git("remote", "add", "origin", str(code_hub), cwd=code)
+    _git("push", "-q", "-u", "origin", "main", cwd=code)
+    (code / "README.md").write_text("code\n\nwork in progress\n", encoding="utf-8")
+    _git("add", "README.md", cwd=code)
+    code_head = _git("rev-parse", "HEAD", cwd=code).stdout.strip()
+    _write_fake_uv_that_locks_out_the_vault(tmp_path / "bin")
+    try:
+        result = _run_script(ctx["env"])
+    finally:
+        vault.chmod(0o755)
+
+    detail = f"stdout={result.stdout!r} stderr={result.stderr!r}"
+    assert result.returncode == 1, detail
+    assert f"sabnyx-sync-tend: cannot enter data dir {vault}" in result.stderr, detail
+    assert _git("rev-parse", "HEAD", cwd=code).stdout.strip() == code_head, (
+        f"a commit landed in the code repo: {detail}"
+    )
+    assert _git("rev-parse", "main", cwd=code_hub).stdout.strip() == code_head, detail
+    assert "M  README.md" in _git("status", "--short", cwd=code).stdout, detail
