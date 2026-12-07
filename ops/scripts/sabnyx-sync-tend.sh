@@ -91,7 +91,9 @@ refuse_if_unmerged() {
   exit 1
 }
 
-cd "$SABNYX_DATA_DIR"
+# Every `cd` carries its own `|| exit`: `set -e` ignores a failure on the left
+# of `&&`, so `cd "$dir" && cmd` would run the rest of the script elsewhere.
+cd "$SABNYX_DATA_DIR" || { echo "sabnyx-sync-tend: cannot enter data dir $SABNYX_DATA_DIR; refusing to sync" >&2; exit 1; }
 # Sync whatever branch the clone is on (normally main); refuse a detached HEAD
 # rather than silently pushing a ref that is not what was just committed.
 BRANCH=$(git symbolic-ref --short -q HEAD) || { echo "sabnyx-sync-tend: $SABNYX_DATA_DIR is on a detached HEAD; refusing to sync" >&2; exit 1; }
@@ -107,15 +109,17 @@ if ! git pull --rebase --autostash origin "$BRANCH"; then
 fi
 refuse_if_unmerged "re-applying uncommitted local changes (autostash) after the pull conflicted"
 
+cd "$SABNYX_CODE_DIR" || { echo "sabnyx-sync-tend: cannot enter code dir $SABNYX_CODE_DIR; not running tend, nothing committed or pushed" >&2; exit 1; }
 # 9>&- : don't let tend (or anything it spawns) inherit the lock fd.
-cd "$SABNYX_CODE_DIR" && uv run sabnyx tend --yes 9>&-
+uv run sabnyx tend --yes 9>&-
+cd "$SABNYX_DATA_DIR" || { echo "sabnyx-sync-tend: cannot enter data dir $SABNYX_DATA_DIR after tend; nothing staged, committed or pushed" >&2; exit 1; }
 # ':(exclude)*.tmp' -- fm.write's atomic-write temp files (.<name>.<pid>.tmp)
 # are siblings of the file they're replacing, so a crash between os.open and
 # os.replace (e.g. SIGKILL) can leave one on disk. Default pathspec magic's
 # `*` matches across `/`, so this excludes them at any depth, not just the
 # vault root -- verified with a probe (nested vault/intake/.x.md.123.tmp was
 # NOT staged).
-cd "$SABNYX_DATA_DIR" && git add -A -- . ':(exclude).sync-tend.lock' ':(exclude)*.tmp'
+git add -A -- . ':(exclude).sync-tend.lock' ':(exclude)*.tmp'
 
 # tend.completed is ledgered every run (opsctl's liveness signal) — a
 # ledger-only diff isn't "nothing changed", but committing it every 15 min
