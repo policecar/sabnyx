@@ -195,3 +195,64 @@ def test_openai_compatible_repair_exhausted_raises_structured_error(monkeypatch)
 def test_structured_output_error_is_a_runtime_error():
     # callers that catch RuntimeError keep working
     assert issubclass(llm.StructuredOutputError, RuntimeError)
+
+
+# -- provider errors ------------------------------------------------------------------
+
+
+def _call_answered(monkeypatch, status: int, body: str):
+    """One call that the provider answers with `status` and `body`."""
+    import httpx
+
+    monkeypatch.delenv("SABNYX_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("MOONSHOT_API_KEY", "sk-kimi-secret")
+    monkeypatch.setenv("SABNYX_LLM_MAX_RETRIES", "0")
+    request = httpx.Request("POST", f"{llm.MOONSHOT_BASE_URL}/chat/completions")
+    response = httpx.Response(status, text=body, request=request)
+    monkeypatch.setattr(httpx, "post", lambda *a, **k: response)
+    with pytest.raises(httpx.HTTPStatusError) as raised:
+        llm._call_openai_compatible(
+            prov="moonshot",
+            model="kimi-k2.5",
+            task_system="t",
+            user="u",
+            output_format=HealthProbe,
+            max_tokens=2048,
+            purpose="verify",
+        )
+    return str(raised.value)
+
+
+def test_provider_error_says_what_the_provider_said(monkeypatch):
+    """The status line alone ("404 Not Found") did not say that the model id
+    was retired; the provider's own message does, and the ledger keeps this
+    text as the reason of `ingest.failed` / `wire.errored`."""
+    body = (
+        '{"error": {"message": "Not found the model kimi-k2.5 or Permission denied",\n'
+        '           "type": "resource_not_found_error"}}'
+    )
+    message = _call_answered(monkeypatch, 404, body)
+
+    assert "404" in message
+    assert "'kimi-k2.5'" in message  # the model that was asked for
+    assert "Not found the model kimi-k2.5 or Permission denied" in message
+    assert "\n" not in message  # one ledger-friendly line
+
+
+def test_provider_error_never_carries_the_api_key(monkeypatch):
+    message = _call_answered(monkeypatch, 401, "Incorrect API key provided: sk-kimi-secret")
+
+    assert "sk-kimi-secret" not in message
+    assert "Incorrect API key provided: [redacted]" in message
+
+
+def test_provider_error_body_is_bounded(monkeypatch):
+    message = _call_answered(monkeypatch, 500, "<html>" + "x" * 50_000)
+
+    assert len(message) < 600
+
+
+def test_provider_error_with_an_empty_body(monkeypatch):
+    message = _call_answered(monkeypatch, 404, "")
+
+    assert message.endswith("(empty body)")
