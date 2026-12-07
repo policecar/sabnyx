@@ -36,6 +36,17 @@ done
 [ -d "$SABNYX_CODE_DIR" ] || { echo "sabnyx code dir not found: $SABNYX_CODE_DIR" >&2; exit 1; }
 [ -d "$SABNYX_DATA_DIR" ] || { echo "sabnyx data dir not found: $SABNYX_DATA_DIR" >&2; exit 1; }
 
+# Refuse a data dir in the code checkout's own repository: the same directory,
+# the same one through a symlink, or a plain subdirectory without a .git (git
+# then acts on the code repo). Compared by repository toplevel and inode (-ef),
+# not by path string. A vault with its own .git nested in the checkout is fine.
+data_repo=$(git -C "$SABNYX_DATA_DIR" rev-parse --show-toplevel 2>/dev/null) || data_repo=$SABNYX_DATA_DIR
+code_repo=$(git -C "$SABNYX_CODE_DIR" rev-parse --show-toplevel 2>/dev/null) || code_repo=$SABNYX_CODE_DIR
+if [ "$data_repo" -ef "$code_repo" ]; then
+  echo "sabnyx-sync-tend: SABNYX_DATA_DIR ($SABNYX_DATA_DIR) is in the code checkout's repository (SABNYX_CODE_DIR=$SABNYX_CODE_DIR); the data dir must be its own git repository, separate from the code checkout — refusing to sync" >&2
+  exit 1
+fi
+
 # Guard against an overlapping timer tick (or a manual run colliding with the
 # timer): exit 0 on contention, not 1 — an overlap is expected, not an error.
 LOCK="$SABNYX_DATA_DIR/.sync-tend.lock"
