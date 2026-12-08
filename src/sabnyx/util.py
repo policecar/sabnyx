@@ -7,6 +7,8 @@ import fcntl
 import hashlib
 import os
 import re
+import signal
+import sys
 import time
 import unicodedata
 from collections.abc import Iterator
@@ -260,3 +262,23 @@ def vault_lock(timeout: float = 120.0) -> Iterator[None]:
         if acquired:
             fcntl.flock(fd, fcntl.LOCK_UN)
         os.close(fd)
+
+
+def exit_cleanly_on_sigterm() -> None:
+    """Make SIGTERM end this process with exit code 0, for the daemons.
+
+    SIGTERM is how systemd stops a service. Python's default is to die "killed
+    by signal", which a wrapper such as `uv run` reports as a non-zero exit
+    code, so every restart was logged as a failure. Raising SystemExit also
+    unwinds normally: `finally` blocks and the vault lock are released.
+
+    Only the first SIGTERM counts. Under the documented unit the process gets
+    two (systemd signals the whole service, and `uv run` forwards its copy);
+    a second SystemExit would be raised inside the cleanup of the first.
+    """
+
+    def _exit(_signum: int, _frame: object) -> None:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, _exit)

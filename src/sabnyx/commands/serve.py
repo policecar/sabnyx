@@ -35,7 +35,7 @@ from ..config import ingress_max_calls, ingress_window_minutes
 from ..paths import ensure_tree
 from ..schemas import NormalizedEnvelope
 from ..spend import SpendCapExceeded
-from ..util import VaultLocked, vault_lock
+from ..util import VaultLocked, exit_cleanly_on_sigterm, vault_lock
 
 ACTOR = "sabnyx-telegram"
 _URL_RE = re.compile(r"^https?://\S+$")
@@ -293,6 +293,8 @@ def serve_cmd(once: bool, timeout: int) -> None:
         )
         raise SystemExit(2)
 
+    if not once:  # a --once run is not a daemon (and tests run it in-process)
+        exit_cleanly_on_sigterm()
     console.print(f"[green]serving[/green] (trusted senders: {len(trusted)}). ctrl-c to stop.")
     offset: int | None = None
     while True:
