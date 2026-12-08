@@ -10,8 +10,10 @@ __pycache__/
 # Git worktrees live here (in-repo, contained, never tracked)
 .worktrees/
 
-# Local agent tooling + scratch — never tracked
-.claude/
+# Local agent tooling + scratch — never tracked, except the shared Claude Code
+# settings (no instance data: it turns the session-URL trailer off, AGENTS.md §9)
+.claude/*
+!.claude/settings.json
 .context/
 .test-status
 tmp/

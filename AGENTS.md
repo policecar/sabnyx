@@ -136,6 +136,13 @@ Instance specifics live only in gitignored places: `.env`, the vault,
 `.solutions/`, `docs/spec/jibot.md`. Never un-ignore them to "fix" a
 reference; point at the gitignored file instead.
 
+Session URLs in commit messages are guarded twice. `.claude/settings.json`
+(tracked) tells Claude Code not to add its `Claude-Session:` trailer or the
+session link in PR descriptions. A commit-msg hook refuses a message that
+carries one anyway; install it once per clone:
+
+    bash ops/scripts/install-code-hooks.sh
+
 ## 8. Session startup checklist
 
 At the top of any session that will mutate the vault:
