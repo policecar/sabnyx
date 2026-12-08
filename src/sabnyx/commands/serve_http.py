@@ -38,7 +38,7 @@ from .. import ledger, services, spend
 from ..adapters import r1
 from ..config import ingress_max_calls, ingress_window_minutes
 from ..spend import SpendCapExceeded
-from ..util import VaultLocked, vault_lock
+from ..util import VaultLocked, exit_cleanly_on_sigterm, vault_lock
 
 ACTOR = "sabnyx-r1"
 _MAX_BODY = 64 * 1024  # generous for a voice transcript; reject anything larger
@@ -364,6 +364,7 @@ def serve_http_cmd(host: str, port: int, static_dir: Path | None) -> None:
     # request at a time trades a little latency for no write races.
     httpd = HTTPServer((host, port), _make_handler(trusted, static_root))
     where = f" + static {static_root}" if static_root else ""
+    exit_cleanly_on_sigterm()
     console.print(
         f"[green]serving R1 ingress[/green] on http://{host}:{port}{where} "
         f"(trusted keys: {len(trusted)}). ctrl-c to stop."
