@@ -260,6 +260,44 @@ def test_pre_push_by_url_skips_what_the_destination_has_with_no_tracking_refs(tm
     assert pushed.returncode == 0, pushed.stderr
 
 
+def test_pre_push_checks_a_commit_another_remote_already_has(tmp_path):
+    """Being on a private remote does not make a commit published on the
+    public one: only the destination's own refs mark what it already has."""
+    repo, public = _repo_with_remote(tmp_path)  # origin is the public remote
+    private = tmp_path / "private.git"
+    subprocess.run(["git", "init", "-q", "--bare", "--template=", str(private)], check=True)
+    _git(repo, "remote", "add", "private", str(private))
+    (repo / "file.txt").write_text("second", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nClaude-Session: {SESSION}")
+    seeded = _git(repo, "push", "-q", "--no-verify", "private", "HEAD:refs/heads/main")
+    assert seeded.returncode == 0, seeded.stderr
+    assert _git(repo, "rev-parse", "private/main").stdout == _git(repo, "rev-parse", "HEAD").stdout
+    before = _git(repo, "--git-dir", str(public), "for-each-ref").stdout
+
+    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+    assert pushed.returncode != 0
+    assert "pre-push" in pushed.stderr
+    assert _git(repo, "--git-dir", str(public), "for-each-ref").stdout == before
+
+
+def test_pre_push_new_branch_skips_what_the_destination_tracking_refs_have(tmp_path):
+    """A new branch has no tip on the destination; the destination's own
+    tracking refs mark the history it already has."""
+    repo, _hub = _repo_with_remote(tmp_path)
+    (repo / "file.txt").write_text("old", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nsee {SESSION}")
+    seeded = _git(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+    assert seeded.returncode == 0, seeded.stderr
+    assert _commit(repo, "fix: an ordinary change").returncode == 0
+
+    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+
+    assert pushed.returncode == 0, pushed.stderr
+
+
 def test_pre_push_lists_each_offending_commit_once(tmp_path):
     repo, _hub = _repo_with_remote(tmp_path)
     for n in (1, 2):

@@ -26,14 +26,25 @@ refuse() {
 # reused with `commit -F`, committed diff and all). Published history cannot be
 # reworded, so a commit is skipped when the destination already has it: either
 # it is in the destination's current tip for that ref (git passes it; known
-# locally after any fetch or earlier push from here), or any remote-tracking
-# ref has it. A push by URL creates no tracking refs, so the first matters.
-# Trade-off: a commit known only from another remote's tracking ref is not
-# checked again. A git failure stops the push (set -e), rather than letting
-# it through.
+# locally after any fetch or earlier push from here), or a tracking ref of the
+# remote being pushed to has it. Another remote's tracking refs prove nothing
+# about this one: a commit only on a private remote is still checked on its
+# way to the public one. Git passes the remote's name as "$1", or the URL for a
+# push by URL, which has no tracking refs, so only the tip counts there.
+# Tracking refs are looked for where git puts them by default,
+# refs/remotes/<name>/; a fetch refspec pointing elsewhere only means more
+# gets checked. A git failure stops the push (set -e), rather than letting it
+# through.
 is_zero() { case "$1" in *[!0]*) return 1 ;; esac; }
 
 if [ "$(basename -- "$0")" = pre-push ]; then
+  own_refs=()
+  remotes=$(git remote)
+  while IFS= read -r name; do
+    if [ "$name" = "$1" ]; then
+      own_refs=(--remotes="$1") # refs/remotes/$1/*; names hold no glob characters
+    fi
+  done <<<"$remotes"
   hits=""
   while read -r _local_ref local_sha _remote_ref remote_sha; do
     is_zero "$local_sha" && continue # a deletion pushes no commits
@@ -41,14 +52,18 @@ if [ "$(basename -- "$0")" = pre-push ]; then
     if ! is_zero "$remote_sha" && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
       published=$remote_sha
     fi
-    hits="$hits$(git log -i -E --grep="$PATTERN" --format='%h %s' \
-      "$local_sha" --not --remotes ${published:+"$published"})"$'\n'
+    hits="$hits$(git log -i -E --grep="$PATTERN" --format='%h %s' "$local_sha" \
+      --not ${own_refs[@]+"${own_refs[@]}"} ${published:+"$published"})"$'\n'
   done
   # One line per commit, once, however many refs the push names.
   hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
   if [ -n "$hits" ]; then
+    advice="Reword them (git rebase -i, 'reword') and push again."
+    if [ ${#own_refs[@]} -gt 0 ]; then
+      advice="$advice If '$1' already has them, run 'git fetch $1' first."
+    fi
     refuse "pre-push: commits to be pushed carry a chat or session URL (AGENTS.md §9):" \
-      "$hits" "Reword them (git rebase -i, 'reword') and push again."
+      "$hits" "$advice"
   fi
   exit 0
 fi
