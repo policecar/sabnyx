@@ -260,31 +260,65 @@ def test_pre_push_by_url_skips_what_the_destination_has_with_no_tracking_refs(tm
     assert pushed.returncode == 0, pushed.stderr
 
 
-def test_pre_push_checks_a_commit_another_remote_already_has(tmp_path):
-    """Being on a private remote does not make a commit published on the
-    public one: only the destination's own refs mark what it already has."""
-    repo, public = _repo_with_remote(tmp_path)  # origin is the public remote
+@pytest.mark.parametrize("setup", ["separate-remote", "pushurl", "set-url"])
+def test_pre_push_checks_a_commit_only_a_private_repository_has(tmp_path, setup):
+    """Tracking refs record what was fetched under a remote's name, not what
+    the push destination has: the commit is on a private repository only, and
+    pushing it to the public one is refused.
+      separate-remote: it is on another remote's tracking refs;
+      pushurl: the remote fetches from the private one, pushes to the public;
+      set-url: the remote was re-pointed from the private to the public one."""
+    repo, public = _repo_with_remote(tmp_path)  # origin is the public repository
     private = tmp_path / "private.git"
     subprocess.run(["git", "init", "-q", "--bare", "--template=", str(private)], check=True)
-    _git(repo, "remote", "add", "private", str(private))
+    seed_to = "private" if setup == "separate-remote" else "mirror"
+    _git(repo, "remote", "add", seed_to, str(private))
     (repo / "file.txt").write_text("second", encoding="utf-8")
     _git(repo, "add", "file.txt")
     _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nClaude-Session: {SESSION}")
-    seeded = _git(repo, "push", "-q", "--no-verify", "private", "HEAD:refs/heads/main")
+    seeded = _git(repo, "push", "-q", "--no-verify", seed_to, "HEAD:refs/heads/main")
     assert seeded.returncode == 0, seeded.stderr
-    assert _git(repo, "rev-parse", "private/main").stdout == _git(repo, "rev-parse", "HEAD").stdout
+    head = _git(repo, "rev-parse", "HEAD").stdout
+    assert _git(repo, "rev-parse", f"refs/remotes/{seed_to}/main").stdout == head
+    push_to = {"separate-remote": "origin", "pushurl": "mirror", "set-url": "mirror"}[setup]
+    if setup == "pushurl":
+        _git(repo, "config", "remote.mirror.pushurl", str(public))
+    elif setup == "set-url":
+        _git(repo, "remote", "set-url", "mirror", str(public))
     before = _git(repo, "--git-dir", str(public), "for-each-ref").stdout
 
-    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    pushed = _git(repo, "push", "-q", push_to, "HEAD:refs/heads/main")
 
     assert pushed.returncode != 0
     assert "pre-push" in pushed.stderr
     assert _git(repo, "--git-dir", str(public), "for-each-ref").stdout == before
 
 
-def test_pre_push_new_branch_skips_what_the_destination_tracking_refs_have(tmp_path):
-    """A new branch has no tip on the destination; the destination's own
-    tracking refs mark the history it already has."""
+@pytest.mark.parametrize("destination", ["origin", "url", "never-fetched"])
+def test_pre_push_new_branch_skips_what_the_destination_has(tmp_path, destination):
+    """A new branch has no tip on the destination; the refs it lists mark the
+    history it already has, whether it is pushed to by name, by URL, or under
+    a name never fetched (no tracking refs)."""
+    repo, hub = _repo_with_remote(tmp_path)
+    (repo / "file.txt").write_text("old", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nsee {SESSION}")
+    seeded = _git(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+    assert seeded.returncode == 0, seeded.stderr
+    assert _commit(repo, "fix: an ordinary change").returncode == 0
+    target = {"origin": "origin", "url": str(hub), "never-fetched": "fresh"}[destination]
+    if destination == "never-fetched":
+        _git(repo, "remote", "add", "fresh", str(hub))
+
+    pushed = _git(repo, "push", "-q", target, "HEAD:refs/heads/feature")
+
+    assert pushed.returncode == 0, pushed.stderr
+
+
+def test_pre_push_checks_every_commit_when_the_destination_cannot_be_listed(tmp_path):
+    """No evidence of what the destination has: nothing is skipped, not even
+    what origin's tracking refs show. Git runs the hook with the push URL as
+    its second argument; here that URL leads nowhere."""
     repo, _hub = _repo_with_remote(tmp_path)
     (repo / "file.txt").write_text("old", encoding="utf-8")
     _git(repo, "add", "file.txt")
@@ -292,10 +326,20 @@ def test_pre_push_new_branch_skips_what_the_destination_tracking_refs_have(tmp_p
     seeded = _git(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
     assert seeded.returncode == 0, seeded.stderr
     assert _commit(repo, "fix: an ordinary change").returncode == 0
+    head = _git(repo, "rev-parse", "HEAD").stdout.strip()
+    hook = _git(repo, "rev-parse", "--git-path", "hooks/pre-push").stdout.strip()
 
-    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+    result = subprocess.run(
+        [str(repo / hook), "origin", str(tmp_path / "missing.git")],
+        cwd=repo,
+        input=f"refs/heads/feature {head} refs/heads/feature {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+    )
 
-    assert pushed.returncode == 0, pushed.stderr
+    assert result.returncode == 1
+    assert "could not list" in result.stderr
+    assert "fix: x" in result.stderr
 
 
 def test_pre_push_lists_each_offending_commit_once(tmp_path):
