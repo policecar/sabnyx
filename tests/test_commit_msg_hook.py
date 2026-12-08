@@ -226,6 +226,38 @@ def test_pre_push_refuses_a_new_branch_carrying_such_a_commit(tmp_path):
     assert "feature" not in _git(repo, "--git-dir", str(hub), "branch").stdout
 
 
+def test_pre_push_does_not_reject_history_the_remote_already_has(tmp_path):
+    """A commit already on the remote cannot be reworded any more; only what
+    the push adds is checked. Pushing to the remote's URL instead of its name
+    (or to a remote never fetched) has no tracking refs of its own."""
+    repo, hub = _repo_with_remote(tmp_path)
+    (repo / "file.txt").write_text("old", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nsee {SESSION}")
+    seeded = _git(repo, "push", "-q", "--no-verify", "origin", "HEAD:refs/heads/main")
+    assert seeded.returncode == 0, seeded.stderr
+    assert _commit(repo, "fix: an ordinary change").returncode == 0
+
+    by_url = _git(repo, "push", "-q", str(hub), "HEAD:refs/heads/main")
+
+    assert by_url.returncode == 0, by_url.stderr
+
+
+def test_pre_push_lists_each_offending_commit_once(tmp_path):
+    repo, _hub = _repo_with_remote(tmp_path)
+    for n in (1, 2):
+        (repo / "file.txt").write_text(str(n), encoding="utf-8")
+        _git(repo, "add", "file.txt")
+        _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x{n}\n\nClaude-Session: {SESSION}")
+    _git(repo, "branch", "other")
+
+    pushed = _git(repo, "push", "origin", "HEAD:refs/heads/main", "other")
+
+    assert pushed.returncode != 0
+    listed = [line for line in pushed.stderr.splitlines() if "fix: x" in line]
+    assert sorted(line.split()[-1] for line in listed) == ["x1", "x2"]
+
+
 def test_pre_push_allows_clean_commits_a_new_branch_and_a_deletion(tmp_path):
     repo, hub = _repo_with_remote(tmp_path)
     assert _commit(repo, "fix: an ordinary change").returncode == 0

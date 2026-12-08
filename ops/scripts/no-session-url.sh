@@ -23,22 +23,22 @@ refuse() {
 # pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on
 # stdin. The stored message is what gets published, so this is the check that
 # holds whatever the commit-msg hook saw (e.g. a `commit -v` message file
-# reused with `commit -F`, committed diff and all).
+# reused with `commit -F`, committed diff and all). Only commits no remote-
+# tracking ref has yet are checked: published history cannot be reworded, and
+# a push to a URL or to a never-fetched remote has no tracking refs of its own.
+# A git failure stops the push (set -e), rather than letting it through.
 if [ "$(basename -- "$0")" = pre-push ]; then
   zero=0000000000000000000000000000000000000000
   hits=""
   while read -r _local_ref local_sha _remote_ref _remote_sha; do
     [ "$local_sha" = "$zero" ] && continue # a deletion pushes no commits
-    for commit in $(git rev-list "$local_sha" --not --remotes="$1"); do
-      if found=$(git log -1 --format=%B "$commit" | grep -inE "$PATTERN"); then
-        hits="$hits$(git log -1 --format='%h %s' "$commit")"$'\n'"$(echo "$found" | sed 's/^/    /')"$'\n'
-      fi
-    done
+    hits="$hits$(git log -i -E --grep="$PATTERN" --format='%h %s' "$local_sha" --not --remotes)"$'\n'
   done
+  # One line per commit, once, however many refs the push names.
+  hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)
   if [ -n "$hits" ]; then
     refuse "pre-push: commits to be pushed carry a chat or session URL (AGENTS.md §9):" \
-      "${hits%$'\n'}" \
-      "Reword them (git rebase -i, 'reword') and push again."
+      "$hits" "Reword them (git rebase -i, 'reword') and push again."
   fi
   exit 0
 fi
