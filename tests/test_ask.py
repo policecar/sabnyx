@@ -77,6 +77,23 @@ def test_ask_declined_capture(tmp_vault, monkeypatch):
     assert not list(tmp_vault["INTAKE"].glob("*.md"))
 
 
+def test_capture_preview_names_the_suffixed_file_when_the_title_is_taken(tmp_vault, monkeypatch):
+    """The prompt asks about the file that would be written."""
+    from rich.console import Console
+
+    from sabnyx.writers import write_intake
+
+    proposed = CAPTURING.capture
+    assert proposed is not None
+    earlier = proposed.model_copy(update={"body": "an earlier answer"})
+    write_intake(earlier, actor="sabnyx-ask", source="manual", console=Console(quiet=True))
+
+    result, _ = _run_ask(monkeypatch, ["q?"], input_text="n\n")
+
+    assert result.exit_code == 0, result.output
+    assert "capture proposed: agents-prefer-markdown-surfaces-2.md (thought)" in result.output
+
+
 def test_ask_without_capture_proposal_never_prompts(tmp_vault, monkeypatch):
     # no input provided: a prompt would raise an Abort and exit non-zero
     result, _ = _run_ask(monkeypatch, ["q?"], answer=PLAIN)

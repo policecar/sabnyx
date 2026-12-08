@@ -26,7 +26,7 @@ import click
 from rich.console import Console
 from rich.markup import escape
 
-from .. import llm, services, sources
+from .. import llm, services, sources, writers
 from ..paths import DATA_ROOT, ensure_tree
 from ..schemas import ModelRole
 from ..util import slugify
@@ -133,8 +133,24 @@ def ingest_cmd(
 
     changeset = proposal.changeset
     console.print(f"\n[bold]Proposed:[/bold] {escape(changeset.summary)}\n")
+    # What the writer will do with each note, planned in write order: a name
+    # is suffixed when the title is taken, by a file or by an earlier note of
+    # this proposal, and nothing is written for a text that is already there.
+    planned: dict[Path, str] = {}
     for pi in changeset.intake_files:
-        console.print(f"  [green]+ intake[/green] {slugify(pi.title)}.md ({pi.type})")
+        dest, repeat = writers.intake_destination(pi, planned)
+        if dest is None:
+            console.print(
+                f"  [red]! intake[/red] {slugify(pi.title)}.md ({pi.type}) "
+                "[dim]no free filename; will not be written[/dim]"
+            )
+        elif repeat:
+            console.print(
+                f"  [yellow]= intake[/yellow] {dest.name} ({pi.type}) "
+                "[dim]same text already filed; will be skipped[/dim]"
+            )
+        else:
+            console.print(f"  [green]+ intake[/green] {dest.name} ({pi.type})")
         console.print(f"    [dim]{escape(pi.description)}[/dim]")
     for ob in changeset.observations:
         console.print(f"  [yellow]+ observation[/yellow] ({ob.category}) {slugify(ob.title)}")
@@ -153,7 +169,7 @@ def ingest_cmd(
         return
 
     # -- 6. apply through the validated writers --------------------------------------
-    written = services.apply_ingest(
+    written, _duplicates = services.apply_ingest(
         proposal,
         title=src_title,
         source_kind=src_kind,
