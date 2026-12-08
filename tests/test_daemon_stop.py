@@ -65,3 +65,37 @@ def test_sigterm_stops_the_daemon_with_exit_code_0(tmp_path, command, ready):
         if proc.poll() is None:
             proc.kill()
             proc.wait()
+
+
+def test_a_second_sigterm_does_not_cut_the_cleanup_short(tmp_path):
+    """Under the documented unit the daemon gets SIGTERM twice: systemd signals
+    every process in the service, and `uv run` forwards its own copy. The
+    second one must not raise inside the cleanup the first one started."""
+    script = (
+        "import time\n"
+        "from sabnyx.util import exit_cleanly_on_sigterm\n"
+        "exit_cleanly_on_sigterm()\n"
+        "try:\n"
+        "    print('ready', flush=True)\n"
+        "    time.sleep(30)\n"
+        "finally:\n"
+        "    print('cleanup started', flush=True)\n"
+        "    time.sleep(1)\n"
+        "    print('cleanup finished', flush=True)\n"
+    )
+    proc = subprocess.Popen(
+        [sys.executable, "-c", script], stdout=subprocess.PIPE, text=True, cwd=tmp_path
+    )
+    try:
+        assert proc.stdout is not None
+        assert proc.stdout.readline() == "ready\n"
+        proc.send_signal(signal.SIGTERM)
+        assert proc.stdout.readline() == "cleanup started\n"
+        proc.send_signal(signal.SIGTERM)
+
+        assert proc.stdout.read() == "cleanup finished\n"
+        assert proc.wait(timeout=20) == 0
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()

@@ -293,7 +293,8 @@ def serve_cmd(once: bool, timeout: int) -> None:
         )
         raise SystemExit(2)
 
-    exit_cleanly_on_sigterm()
+    if not once:  # a --once run is not a daemon (and tests run it in-process)
+        exit_cleanly_on_sigterm()
     console.print(f"[green]serving[/green] (trusted senders: {len(trusted)}). ctrl-c to stop.")
     offset: int | None = None
     while True:
