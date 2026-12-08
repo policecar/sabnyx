@@ -23,16 +23,26 @@ refuse() {
 # pre-push: git passes "<local ref> <local sha> <remote ref> <remote sha>" on
 # stdin. The stored message is what gets published, so this is the check that
 # holds whatever the commit-msg hook saw (e.g. a `commit -v` message file
-# reused with `commit -F`, committed diff and all). Only commits no remote-
-# tracking ref has yet are checked: published history cannot be reworded, and
-# a push to a URL or to a never-fetched remote has no tracking refs of its own.
-# A git failure stops the push (set -e), rather than letting it through.
+# reused with `commit -F`, committed diff and all). Published history cannot be
+# reworded, so a commit is skipped when the destination already has it: either
+# it is in the destination's current tip for that ref (git passes it; known
+# locally after any fetch or earlier push from here), or any remote-tracking
+# ref has it. A push by URL creates no tracking refs, so the first matters.
+# Trade-off: a commit known only from another remote's tracking ref is not
+# checked again. A git failure stops the push (set -e), rather than letting
+# it through.
+is_zero() { case "$1" in *[!0]*) return 1 ;; esac; }
+
 if [ "$(basename -- "$0")" = pre-push ]; then
-  zero=0000000000000000000000000000000000000000
   hits=""
-  while read -r _local_ref local_sha _remote_ref _remote_sha; do
-    [ "$local_sha" = "$zero" ] && continue # a deletion pushes no commits
-    hits="$hits$(git log -i -E --grep="$PATTERN" --format='%h %s' "$local_sha" --not --remotes)"$'\n'
+  while read -r _local_ref local_sha _remote_ref remote_sha; do
+    is_zero "$local_sha" && continue # a deletion pushes no commits
+    published=""
+    if ! is_zero "$remote_sha" && git cat-file -e "$remote_sha^{commit}" 2>/dev/null; then
+      published=$remote_sha
+    fi
+    hits="$hits$(git log -i -E --grep="$PATTERN" --format='%h %s' \
+      "$local_sha" --not --remotes ${published:+"$published"})"$'\n'
   done
   # One line per commit, once, however many refs the push names.
   hits=$(printf '%s' "$hits" | sed '/^$/d' | sort -u)

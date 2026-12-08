@@ -243,6 +243,23 @@ def test_pre_push_does_not_reject_history_the_remote_already_has(tmp_path):
     assert by_url.returncode == 0, by_url.stderr
 
 
+def test_pre_push_by_url_skips_what_the_destination_has_with_no_tracking_refs(tmp_path):
+    """Pushing by URL creates no remote-tracking refs. The destination's own
+    tip, which git hands to the hook, marks what is already published there."""
+    repo = _repo_with_scripts(tmp_path)
+    hub = tmp_path / "hub.git"
+    subprocess.run(["git", "init", "-q", "--bare", "--template=", str(hub)], check=True)
+    assert _commit(repo, f"fix: x\n\nsee {SESSION}").returncode == 0  # before the hooks
+    assert _git(repo, "push", "-q", str(hub), "HEAD:refs/heads/main").returncode == 0
+    subprocess.run(["bash", str(repo / "ops" / "scripts" / INSTALLER.name)], check=True)
+    assert _git(repo, "for-each-ref", "refs/remotes").stdout == ""
+    assert _commit(repo, "fix: an ordinary change").returncode == 0
+
+    pushed = _git(repo, "push", "-q", str(hub), "HEAD:refs/heads/main")
+
+    assert pushed.returncode == 0, pushed.stderr
+
+
 def test_pre_push_lists_each_offending_commit_once(tmp_path):
     repo, _hub = _repo_with_remote(tmp_path)
     for n in (1, 2):
