@@ -60,7 +60,7 @@ def test_hook_refuses_a_session_or_chat_url(tmp_path, message):
         # it afterwards; a diff that mentions such a URL is not the message.
         "fix: a thing\n\n# Please enter the commit message.\n"
         f"# ------------------------ >8 ------------------------\n"
-        f"# Do not modify or remove the line above.\n+SESSION = \"{SESSION}\"\n",
+        f'# Do not modify or remove the line above.\n+SESSION = "{SESSION}"\n',
     ],
     ids=["co-author-only", "prose-and-product-url", "verbose-diff"],
 )
