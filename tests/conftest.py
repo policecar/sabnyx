@@ -31,6 +31,14 @@ import tempfile
 _DATA_ROOT_FLOOR: str = tempfile.mkdtemp(prefix="sabnyx-pytest-data-")
 os.environ["SABNYX_DATA_DIR"] = _DATA_ROOT_FLOOR
 
+# The git repositories these tests create must not depend on this machine's
+# git configuration: a global init.templateDir or core.hooksPath puts the
+# operator's own hooks into them (a "no commits on main" hook failed 15 tests),
+# and commit.gpgSign would ask for a key. CI has no such configuration; this
+# makes a local run see the same.
+os.environ["GIT_CONFIG_GLOBAL"] = os.devnull
+os.environ["GIT_CONFIG_NOSYSTEM"] = "1"
+
 import ast  # noqa: E402
 import difflib  # noqa: E402
 from datetime import UTC, datetime  # noqa: E402
