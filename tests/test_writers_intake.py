@@ -323,3 +323,17 @@ def test_a_capture_is_held_when_its_title_is_in_atlas_under_a_suffix(tmp_vault, 
 
     assert _atlas_names(tmp_vault) == ["shared-title-2.md"]
     assert _intake_names(tmp_vault) == ["shared-title.md"]
+
+
+def test_intake_destination_plans_a_proposal_in_order(tmp_vault):
+    """With one `planned` dict passed along, each lookup sees the names and
+    texts the earlier ones were given, as the writes will when they happen."""
+    from sabnyx.writers import intake_destination
+
+    intake = tmp_vault["INTAKE"]
+    planned: dict = {}
+
+    assert intake_destination(_pi("one"), planned) == (intake / "meeting-notes.md", False)
+    assert intake_destination(_pi("two"), planned) == (intake / "meeting-notes-2.md", False)
+    assert intake_destination(_pi("one"), planned) == (intake / "meeting-notes.md", True)
+    assert _intake_names(tmp_vault) == []  # still nothing written

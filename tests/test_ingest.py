@@ -191,6 +191,45 @@ def test_preview_says_when_the_text_is_already_filed(tmp_vault, monkeypatch):
     assert "+ intake" not in result.output
 
 
+@pytest.mark.parametrize("repeat", [False, True], ids=["different-text", "same-text"])
+def test_preview_accounts_for_earlier_notes_in_the_same_proposal(tmp_vault, monkeypatch, repeat):
+    """Two notes of one title in a single proposal: the writer files the
+    second under `-2`, or skips it when it repeats the first. The preview is
+    drawn before anything is written, so it has to plan the proposal in
+    order; looked up one by one, both showed as additions under one name."""
+    from sabnyx.commands import ingest as ingest_mod
+
+    first = CANNED.intake_files[0]
+    second = first if repeat else first.model_copy(update={"body": "another angle"})
+    batch = IngestChangeset(summary="two notes", intake_files=[first, second])
+    monkeypatch.setattr(ingest_mod.llm, "parse_structured", lambda **kwargs: batch)
+
+    result = CliRunner().invoke(
+        ingest_mod.ingest_cmd, ["--stdin", "--title", "T", "--dry-run"], input="text\n"
+    )
+
+    assert result.exit_code == 0, result.output
+    assert result.output.count("+ intake markdown-first-publishing.md (thought)") == 1
+    if repeat:
+        assert "= intake markdown-first-publishing.md (thought)" in result.output
+    else:
+        assert "+ intake markdown-first-publishing-2.md (thought)" in result.output
+
+
+def test_preview_says_when_no_filename_is_free(tmp_vault, monkeypatch):
+    """With every name from the slug to -99 taken the writer refuses; the
+    preview must not present the plain name as an addition."""
+    for n in range(1, 100):
+        _file_canned_note(f"note number {n}")
+
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "T", "--dry-run"])
+
+    assert result.exit_code == 0, result.output
+    assert "! intake markdown-first-publishing.md (thought)" in result.output
+    assert "no free filename" in result.output
+    assert "+ intake" not in result.output
+
+
 def test_ingest_stdin_applies_changeset(tmp_vault, monkeypatch):
     result, calls = _run_ingest(
         tmp_vault,
