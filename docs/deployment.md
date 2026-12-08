@@ -397,9 +397,13 @@ settled on, so the `tend` it runs works on that same directory —
 relocating the vault via this variable moves the heartbeat script's target
 along with everything else. Give it as an absolute path (or `~/…`): the
 script refuses a relative `SABNYX_DATA_DIR` or `SABNYX_CODE_DIR`, because the
-script and `tend` would resolve it against different directories. For a manual
-run with a relocated vault, load
-`.env` first (`set -a; . ~/sabnyx/.env; set +a`).
+script and `tend` would resolve it against different directories. It also
+refuses a data dir that lies in the CODE clone's own repository (the same
+directory, a symlink to it, a subdirectory without its own `.git`, or a
+linked `git worktree` of it), so the single-repo dev mode has no heartbeat:
+the timer would otherwise commit and push the code. A separate clone of the
+code repository is not detected. For a manual run with a relocated vault,
+load `.env` first (`set -a; . ~/sabnyx/.env; set +a`).
 
 ---
 
