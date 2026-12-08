@@ -6,15 +6,17 @@
 # (marker for the installer: sabnyx-commit-msg-hook)
 set -euo pipefail
 
-# With `commit -v` the file also holds the diff, below git's scissors line,
-# and git discards that part. The line starts with core.commentChar, not
-# always '#'. In a -m/-F message the same line is ordinary text and git keeps
-# what follows, so it ends the message only when a diff comes after it.
+# With `commit -v` (or commit.verbose) the file also holds the diff, below
+# git's scissors line, and git cuts the message there. The line starts with
+# core.commentChar, not always '#'. Without -v the same line is ordinary text
+# and git keeps what follows, so it ends the message only when a diff comes
+# after it. The hook cannot see git's flags: a -v message file reused with
+# `commit -F` and no -v is committed whole, diff included, and gets past it.
 # Lines starting with '#' are read: git strips them only after an editor
 # session.
 message() {
   local cut
-  cut=$(grep -nE '^.+ -{24} >8 -{24}$' "$1" | head -n 1 | cut -d: -f1 || true)
+  cut=$(grep -nE '^.+ -{24} >8 -{24}$' "$1" | head -n 1 | cut -d: -f1)
   # No `grep -q`: it stops reading at the first match, and under pipefail the
   # SIGPIPE that gives `tail` on a long diff would count as "no diff".
   if [ -n "$cut" ] && tail -n +"$((cut + 1))" "$1" | grep '^diff --git ' >/dev/null; then

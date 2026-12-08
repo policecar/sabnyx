@@ -41,8 +41,8 @@ def _check(tmp_path: Path, message: str) -> subprocess.CompletedProcess[str]:
         # With -m or -F git keeps lines that start with '#'; only an editor
         # session strips them. The hook cannot tell, so it reads them.
         f"fix: a thing\n\n#42 was discussed in {SESSION}\n",
-        # Git cuts at its scissors line only in an editor session. In a -m/-F
-        # message the line is ordinary text and what follows is committed.
+        # Git cuts at its scissors line only with -v or commit.verbose.
+        # Otherwise the line is ordinary text and what follows is committed.
         "fix: a thing\n\n# ------------------------ >8 ------------------------\n"
         f"Claude-Session: {SESSION}\n",
     ],
