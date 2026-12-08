@@ -202,6 +202,17 @@ time-stamped signals: `2026-04-22-gap-oracle-technology.md`. When that
 name is taken, an observation with an identity takes the first free of
 `-2` … `-99` before `.md`; never a time of day.
 
+An intake capture whose title is taken follows the same rule: it is filed
+under the first free of `<slug>`, `<slug>-2` … `<slug>-99`. The exception
+is a repeat: if a file under one of those names already holds the same
+text, nothing is written and `intake.skipped` is ledgered. "Same text"
+means the heading and body only; frontmatter and the provenance trailer
+are not compared. Identical prose from two different sources is therefore
+one intake note, attributed to the source that filed it first; the later
+source is still kept in `vault/sources/` and named in the ledger. The
+suffix is a file name, not an identity: tend holds a capture back from
+atlas while another file with the same title, suffixed or not, is there.
+
 ## 7. Wikilinks
 
 Internal references use `[[wikilink]]` syntax. The target is the
