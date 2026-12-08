@@ -32,6 +32,7 @@ def _check(tmp_path: Path, message: str) -> subprocess.CompletedProcess[str]:
 @pytest.mark.parametrize(
     "message",
     [
+        f"fix: a thing\n\nClaude-Session: {SESSION}",
         f"fix: a thing\n\nCo-Authored-By: X <x@example.net>\nClaude-Session: {SESSION}\n",
         f"fix: a thing\n\nsee {SESSION}\n",
         "fix: a thing\n\nclaude-session: redacted\n",
@@ -40,8 +41,21 @@ def _check(tmp_path: Path, message: str) -> subprocess.CompletedProcess[str]:
         # With -m or -F git keeps lines that start with '#'; only an editor
         # session strips them. The hook cannot tell, so it reads them.
         f"fix: a thing\n\n#42 was discussed in {SESSION}\n",
+        # Git cuts at its scissors line only in an editor session. In a -m/-F
+        # message the line is ordinary text and what follows is committed.
+        "fix: a thing\n\n# ------------------------ >8 ------------------------\n"
+        f"Claude-Session: {SESSION}\n",
     ],
-    ids=["trailer", "url-in-body", "trailer-any-case", "chat-url", "share-url", "hash-line"],
+    ids=[
+        "no-final-newline",
+        "trailer",
+        "url-in-body",
+        "trailer-any-case",
+        "chat-url",
+        "share-url",
+        "hash-line",
+        "scissors-without-diff",
+    ],
 )
 def test_hook_refuses_a_session_or_chat_url(tmp_path, message):
     result = _check(tmp_path, message)
@@ -59,10 +73,25 @@ def test_hook_refuses_a_session_or_chat_url(tmp_path, message):
         # `git commit -v` appends the diff below a scissors line and discards
         # it afterwards; a diff that mentions such a URL is not the message.
         "fix: a thing\n\n# Please enter the commit message.\n"
-        f"# ------------------------ >8 ------------------------\n"
-        f'# Do not modify or remove the line above.\n+SESSION = "{SESSION}"\n',
+        "# ------------------------ >8 ------------------------\n"
+        "# Do not modify or remove the line above.\n"
+        f'diff --git a/t.py b/t.py\n+SESSION = "{SESSION}"\n',
+        # The scissors line starts with core.commentChar, not always '#'.
+        "fix: a thing\n\n; Please enter the commit message.\n"
+        "; ------------------------ >8 ------------------------\n"
+        "; Do not modify or remove the line above.\n"
+        f'diff --git a/t.py b/t.py\n+SESSION = "{SESSION}"\n',
+        # A diff far longer than a pipe buffer is still recognised as one.
+        "fix: a thing\n\n# ------------------------ >8 ------------------------\n"
+        "diff --git a/t.py b/t.py\n" + f'+SESSION = "{SESSION}"\n' * 20_000,
     ],
-    ids=["co-author-only", "prose-and-product-url", "verbose-diff"],
+    ids=[
+        "co-author-only",
+        "prose-and-product-url",
+        "verbose-diff",
+        "verbose-diff-other-char",
+        "verbose-diff-long",
+    ],
 )
 def test_hook_accepts_an_ordinary_message(tmp_path, message):
     result = _check(tmp_path, message)
@@ -109,6 +138,27 @@ def test_installed_hook_stops_the_commit(tmp_path):
         ["git", "-C", str(repo), "log", "--format=%B"], capture_output=True, text=True
     ).stdout
     assert "Claude-Session" not in log
+
+
+def test_verbose_commit_with_another_comment_char_is_not_refused_for_its_diff(tmp_path):
+    """Real git: `commit -v` with core.commentChar set, on a change whose diff
+    mentions a session URL while the message does not."""
+    repo = _repo_with_scripts(tmp_path)
+    subprocess.run(["bash", str(repo / "ops" / "scripts" / INSTALLER.name)], check=True)
+    (repo / "t.py").write_text(f'SESSION = "{SESSION}"\n', encoding="utf-8")
+    subprocess.run(["git", "-C", str(repo), "add", "t.py"], check=True)
+
+    result = subprocess.run(
+        [
+            *("git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.net"),
+            *("-c", "core.commentChar=;", "commit", "-q", "-v", "--edit", "-m", "add t"),
+        ],
+        env={**os.environ, "GIT_EDITOR": "true"},
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_installer_keeps_a_different_existing_hook(tmp_path):

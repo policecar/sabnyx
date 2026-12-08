@@ -6,10 +6,25 @@
 # (marker for the installer: sabnyx-commit-msg-hook)
 set -euo pipefail
 
-# Everything from git's scissors line on is the `commit -v` diff, which git
-# discards. Lines starting with '#' are read: git strips them only after an
-# editor session, and keeps them with -m or -F.
-if hits=$(sed '/^# -\{24\} >8 -\{24\}$/,$d' "$1" |
+# With `commit -v` the file also holds the diff, below git's scissors line,
+# and git discards that part. The line starts with core.commentChar, not
+# always '#'. In a -m/-F message the same line is ordinary text and git keeps
+# what follows, so it ends the message only when a diff comes after it.
+# Lines starting with '#' are read: git strips them only after an editor
+# session.
+message() {
+  local cut
+  cut=$(grep -nE '^.+ -{24} >8 -{24}$' "$1" | head -n 1 | cut -d: -f1 || true)
+  # No `grep -q`: it stops reading at the first match, and under pipefail the
+  # SIGPIPE that gives `tail` on a long diff would count as "no diff".
+  if [ -n "$cut" ] && tail -n +"$((cut + 1))" "$1" | grep '^diff --git ' >/dev/null; then
+    sed "$cut,\$d" "$1"
+  else
+    cat "$1"
+  fi
+}
+
+if hits=$(message "$1" |
   grep -inE '^#? *claude-session:|claude\.ai/[^[:space:]]*(session|chat|share)'); then
   {
     echo "commit-msg: the message contains a chat or session URL (AGENTS.md §9):"
