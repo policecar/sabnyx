@@ -709,6 +709,172 @@ def test_relative_directory_is_refused(tmp_path, var):
     assert _git("rev-parse", "HEAD", cwd=vault).stdout.strip() == head_before
 
 
+SAME_REPO_REFUSAL = "must be its own git repository, separate from the code checkout"
+
+
+def _code_checkout_with_hub(ctx: dict, tmp_path: Path) -> Path:
+    """Turn the fake code dir into a real clone of its own bare hub, laid out
+    like the single-repo (non-split) mode, with a `data/` subdirectory shaped
+    the same way. Without the guard the script can pull, commit and push it.
+    Returns the code hub."""
+    code, code_hub = ctx["code"], tmp_path / "code-hub"
+    subprocess.run(["git", "init", "-q", "-b", "main", "--bare", str(code_hub)], check=True)
+    _git("clone", "-q", str(code_hub), str(code), cwd=tmp_path)
+    for base in (code, code / "data"):
+        (base / "ops").mkdir(parents=True)
+        (base / "ops" / "events.jsonl").write_text("", encoding="utf-8")
+        (base / "vault" / "atlas").mkdir(parents=True)
+        (base / "vault" / "atlas" / "x.md").write_text("# x\n", encoding="utf-8")
+    (code / "src").mkdir()
+    (code / "src" / "app.py").write_text("", encoding="utf-8")
+    (code / ".gitignore").write_text("/nested-vault/\n", encoding="utf-8")
+    _git("add", "-A", cwd=code)
+    _git("commit", "-q", "-m", "code", cwd=code)
+    _git("push", "-q", "-u", "origin", "main", cwd=code)
+    ctx["flag_file"].write_text("touch", encoding="utf-8")  # a real change to commit
+    return code_hub
+
+
+def _assert_code_checkout_untouched(
+    ctx: dict, code_hub: Path, result: subprocess.CompletedProcess, data_dir: str, code_dir: str
+) -> None:
+    code = ctx["code"]
+    detail = f"stdout={result.stdout!r} stderr={result.stderr!r}\ncode hub:\n{_hub_log(code_hub)}"
+    assert result.returncode == 1, detail
+    assert SAME_REPO_REFUSAL in result.stderr, detail
+    assert data_dir in result.stderr, detail
+    assert code_dir in result.stderr, detail
+    assert not ctx["tend_calls"].exists(), "tend ran against the code checkout"
+    # No local commit (HEAD still equals the hub) and nothing pushed (one commit).
+    code_head = _git("rev-parse", "HEAD", cwd=code).stdout.strip()
+    assert _git("rev-parse", "main", cwd=code_hub).stdout.strip() == code_head, detail
+    assert len(_git("log", "--oneline", "main", cwd=code_hub).stdout.splitlines()) == 1, detail
+    assert _git("status", "--porcelain", cwd=code).stdout == "", "the code checkout was modified"
+    assert not list(code.rglob(".sync-tend.lock")), "a lock file was created in the code checkout"
+
+
+def test_data_dir_equal_to_code_dir_is_refused(tmp_path):
+    """With both variables naming one checkout (the single-repo layout paths.py
+    falls back to), the timer would `git add -A`, commit and push the code
+    repository every 15 minutes -- the thing the split layout exists to
+    prevent. The script must refuse before it locks, pulls, runs tend or
+    stages anything."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    code = str(ctx["code"])
+    env = {**ctx["env"], "SABNYX_DATA_DIR": code}
+
+    result = _run_script(env)
+
+    _assert_code_checkout_untouched(ctx, code_hub, result, code, code)
+
+
+@pytest.mark.parametrize("linked", ["SABNYX_DATA_DIR", "SABNYX_CODE_DIR"])
+def test_data_dir_equal_to_code_dir_through_a_symlink_is_refused(tmp_path, linked):
+    """Two different strings can name one directory. A comparison of path
+    strings would let a symlinked spelling through, and the timer would then
+    commit and push the code checkout just the same; the check must compare
+    the directories themselves."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(ctx["code"], target_is_directory=True)
+    env = {**ctx["env"], "SABNYX_DATA_DIR": str(ctx["code"]), "SABNYX_CODE_DIR": str(ctx["code"])}
+    env[linked] = str(link)
+
+    result = _run_script(env)
+
+    _assert_code_checkout_untouched(
+        ctx, code_hub, result, env["SABNYX_DATA_DIR"], env["SABNYX_CODE_DIR"]
+    )
+
+
+@pytest.mark.parametrize("code_subdir", ["", "src"], ids=["code-root", "code-subdir"])
+def test_data_dir_inside_the_code_repo_without_its_own_repo_is_refused(tmp_path, code_subdir):
+    """A data dir that is a plain subdirectory of the code checkout has no
+    repository of its own: every git command the script runs there acts on
+    the enclosing code repository, so the timer would commit and push the
+    code repo. Refused whichever directory of that checkout the code dir
+    names (its root, or a subdirectory)."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    data_dir = str(ctx["code"] / "data")
+    code_dir = str(ctx["code"] / code_subdir) if code_subdir else str(ctx["code"])
+    env = {**ctx["env"], "SABNYX_DATA_DIR": data_dir, "SABNYX_CODE_DIR": code_dir}
+
+    result = _run_script(env)
+
+    _assert_code_checkout_untouched(ctx, code_hub, result, data_dir, code_dir)
+
+
+def _linked_code_worktree(ctx: dict, tmp_path: Path, branch: str) -> Path:
+    """Add a linked worktree of the code checkout on a new *branch*, pushed to
+    the code hub with an upstream, so that without the guard the script can
+    pull, commit and push it like any clone."""
+    worktree = tmp_path / f"code-{branch}"
+    _git("worktree", "add", "-q", "-b", branch, str(worktree), cwd=ctx["code"])
+    _git("push", "-q", "-u", "origin", branch, cwd=worktree)
+    return worktree
+
+
+def _all_refs(repo: Path) -> str:
+    return _git("for-each-ref", "--format=%(refname) %(objectname)", cwd=repo).stdout
+
+
+@pytest.mark.parametrize(
+    ("data_branch", "code_branch"),
+    [("data", None), (None, "code"), ("data", "code")],
+    ids=["data-linked", "code-linked", "both-linked"],
+)
+def test_data_dir_in_a_worktree_of_the_code_repo_is_refused(tmp_path, data_branch, code_branch):
+    """Linked worktrees of one repository have different toplevels but share
+    its object store, refs and remotes: a data dir that is a worktree of the
+    code repository (or a code dir that is one, or both being two worktrees
+    of it) is the code repository all the same, and the timer would commit
+    and push a branch of the code repo. Worktrees are this project's own
+    convention, so the layout is realistic. Refused before the lock, pull,
+    tend or any staging; no branch moves, locally or on the code hub."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    primary = ctx["code"]
+    data = _linked_code_worktree(ctx, tmp_path, data_branch) if data_branch else primary
+    code = _linked_code_worktree(ctx, tmp_path, code_branch) if code_branch else primary
+    refs_before, hub_refs_before = _all_refs(primary), _all_refs(code_hub)
+    env = {**ctx["env"], "SABNYX_DATA_DIR": str(data), "SABNYX_CODE_DIR": str(code)}
+
+    result = _run_script(env)
+
+    _assert_code_checkout_untouched(ctx, code_hub, result, str(data), str(code))
+    detail = f"stderr={result.stderr!r}\ncode hub:\n{_hub_log(code_hub)}"
+    assert _all_refs(primary) == refs_before, detail
+    assert _all_refs(code_hub) == hub_refs_before, detail
+    for checkout in {primary, data, code}:
+        assert _git("status", "--porcelain", cwd=checkout).stdout == "", checkout
+    assert not list(tmp_path.rglob(".sync-tend.lock")), "a lock file was created"
+
+
+def test_data_dir_as_its_own_repo_nested_in_the_code_checkout_still_syncs(tmp_path):
+    """A vault clone kept inside the code checkout (gitignored there, with its
+    own .git) is a separate repository, so the refusal above must not catch
+    it: the timer commits and pushes the vault, and the code repo is left
+    alone."""
+    ctx = _setup(tmp_path)
+    code_hub = _code_checkout_with_hub(ctx, tmp_path)
+    hub, code = ctx["hub"], ctx["code"]
+    nested = code / "nested-vault"
+    _git("clone", "-q", str(hub), str(nested), cwd=tmp_path)
+    env = {**ctx["env"], "SABNYX_DATA_DIR": str(nested)}
+
+    result = _run_script(env)
+
+    assert result.returncode == 0, f"stdout={result.stdout!r} stderr={result.stderr!r}"
+    head = _git("rev-parse", "HEAD", cwd=nested).stdout.strip()
+    assert _git("rev-parse", "main", cwd=hub).stdout.strip() == head
+    assert _git("log", "-1", "--format=%s", cwd=hub).stdout.startswith("tend ")
+    assert len(_git("log", "--oneline", "main", cwd=code_hub).stdout.splitlines()) == 1
+    assert _git("status", "--porcelain", cwd=code).stdout == ""
+
+
 def test_syncs_the_checked_out_branch_not_a_hardcoded_main(tmp_path):
     """A clone on a branch other than `main` must pull from and push to *that*
     branch; previously `push origin main` could exit 0 while the new commit
