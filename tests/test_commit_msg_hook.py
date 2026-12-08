@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
-HOOK = ROOT / "ops" / "scripts" / "commit-msg.sh"
+HOOK = ROOT / "ops" / "scripts" / "no-session-url.sh"
 INSTALLER = ROOT / "ops" / "scripts" / "install-code-hooks.sh"
 
 SESSION = "https://claude.ai/code/session_01AbCdEfGhIjKlMnOpQrStUv"
@@ -161,6 +161,81 @@ def test_verbose_commit_with_another_comment_char_is_not_refused_for_its_diff(tm
     assert result.returncode == 0, result.stderr
 
 
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    identity = ["-c", "user.name=t", "-c", "user.email=t@example.net"]
+    return subprocess.run(
+        ["git", "-C", str(repo), *identity, *args], capture_output=True, text=True
+    )
+
+
+def _repo_with_remote(tmp_path: Path) -> tuple[Path, Path]:
+    repo = _repo_with_scripts(tmp_path)
+    subprocess.run(["bash", str(repo / "ops" / "scripts" / INSTALLER.name)], check=True)
+    hub = tmp_path / "hub.git"
+    subprocess.run(["git", "init", "-q", "--bare", "--template=", str(hub)], check=True)
+    _git(repo, "remote", "add", "origin", str(hub))
+    assert _commit(repo, "first").returncode == 0
+    assert _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main").returncode == 0
+    return repo, hub
+
+
+def _reused_verbose_message(tmp_path: Path) -> Path:
+    """What `.git/COMMIT_EDITMSG` holds after a `commit -v` session: the
+    message, then git's scissors line and the diff. Committed again with
+    `commit -F`, git keeps all of it."""
+    msg = tmp_path / "COMMIT_EDITMSG"
+    msg.write_text(
+        "fix: a thing\n\n"
+        "# ------------------------ >8 ------------------------\n"
+        "# Do not modify or remove the line above.\n"
+        f'diff --git a/t.py b/t.py\n+SESSION = "{SESSION}"\n',
+        encoding="utf-8",
+    )
+    return msg
+
+
+def test_pre_push_refuses_a_commit_whose_stored_message_has_a_session_url(tmp_path):
+    """The commit-msg hook cannot see git's flags and lets this message
+    through; the stored message is checked before it is published."""
+    repo, hub = _repo_with_remote(tmp_path)
+    (repo / "file.txt").write_text("second", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    committed = _git(repo, "commit", "-q", "-F", str(_reused_verbose_message(tmp_path)))
+    assert committed.returncode == 0, committed.stderr
+    assert SESSION in _git(repo, "log", "-1", "--format=%B").stdout
+    before = _git(repo, "--git-dir", str(hub), "rev-parse", "main").stdout
+
+    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+
+    assert pushed.returncode != 0
+    assert "pre-push" in pushed.stderr
+    assert "AGENTS.md" in pushed.stderr
+    assert _git(repo, "--git-dir", str(hub), "rev-parse", "main").stdout == before
+
+
+def test_pre_push_refuses_a_new_branch_carrying_such_a_commit(tmp_path):
+    repo, hub = _repo_with_remote(tmp_path)
+    (repo / "file.txt").write_text("second", encoding="utf-8")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "--no-verify", "-m", f"fix: x\n\nClaude-Session: {SESSION}")
+    assert _commit(repo, "fix: a clean commit on top").returncode == 0
+
+    pushed = _git(repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+
+    assert pushed.returncode != 0
+    assert "feature" not in _git(repo, "--git-dir", str(hub), "branch").stdout
+
+
+def test_pre_push_allows_clean_commits_a_new_branch_and_a_deletion(tmp_path):
+    repo, hub = _repo_with_remote(tmp_path)
+    assert _commit(repo, "fix: an ordinary change").returncode == 0
+
+    assert _git(repo, "push", "-q", "origin", "HEAD:refs/heads/main").returncode == 0
+    assert _git(repo, "push", "-q", "origin", "HEAD:refs/heads/feature").returncode == 0
+    deleted = _git(repo, "push", "-q", "origin", ":refs/heads/feature")
+    assert deleted.returncode == 0, deleted.stderr
+
+
 def test_installer_keeps_a_different_existing_hook(tmp_path):
     """Someone's own commit-msg hook is not silently replaced."""
     repo = _repo_with_scripts(tmp_path)
@@ -175,6 +250,20 @@ def test_installer_keeps_a_different_existing_hook(tmp_path):
     assert result.returncode == 1
     assert "already exists" in result.stderr
     assert own.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
+
+
+def test_installer_changes_nothing_when_a_foreign_pre_push_hook_exists(tmp_path):
+    repo = _repo_with_scripts(tmp_path)
+    hooks = repo / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    (hooks / "pre-push").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+
+    result = subprocess.run(
+        ["bash", str(repo / "ops" / "scripts" / INSTALLER.name)], capture_output=True, text=True
+    )
+
+    assert result.returncode == 1
+    assert not (hooks / "commit-msg").exists()
 
 
 def test_installer_replaces_its_own_older_hook(tmp_path):
@@ -200,6 +289,7 @@ def test_installer_can_be_run_again(tmp_path):
     assert subprocess.run(cmd, capture_output=True).returncode == 0
     assert subprocess.run(cmd, capture_output=True).returncode == 0
     assert os.access(repo / ".git" / "hooks" / "commit-msg", os.X_OK)
+    assert os.access(repo / ".git" / "hooks" / "pre-push", os.X_OK)
 
 
 def test_committed_claude_settings_turn_the_session_url_off():
