@@ -36,8 +36,12 @@ def _check(tmp_path: Path, message: str) -> subprocess.CompletedProcess[str]:
         f"fix: a thing\n\nsee {SESSION}\n",
         "fix: a thing\n\nclaude-session: redacted\n",
         "fix: a thing\n\ndiscussed in https://claude.ai/chat/0a1b2c3d-0000-4000-8000-000000000000\n",
+        "fix: a thing\n\nsee https://claude.ai/share/0a1b2c3d-0000-4000-8000-000000000000\n",
+        # With -m or -F git keeps lines that start with '#'; only an editor
+        # session strips them. The hook cannot tell, so it reads them.
+        f"fix: a thing\n\n#42 was discussed in {SESSION}\n",
     ],
-    ids=["trailer", "url-in-body", "trailer-any-case", "chat-url"],
+    ids=["trailer", "url-in-body", "trailer-any-case", "chat-url", "share-url", "hash-line"],
 )
 def test_hook_refuses_a_session_or_chat_url(tmp_path, message):
     result = _check(tmp_path, message)
@@ -52,9 +56,13 @@ def test_hook_refuses_a_session_or_chat_url(tmp_path, message):
     [
         "fix: a thing\n\nCo-Authored-By: Claude <noreply@anthropic.com>\n",
         "docs: explain the Claude session rule\n\nSee https://claude.com/claude-code\n",
-        f"fix: a thing\n\n# Please enter the commit message.\n# Claude-Session: {SESSION}\n",
+        # `git commit -v` appends the diff below a scissors line and discards
+        # it afterwards; a diff that mentions such a URL is not the message.
+        "fix: a thing\n\n# Please enter the commit message.\n"
+        f"# ------------------------ >8 ------------------------\n"
+        f"# Do not modify or remove the line above.\n+SESSION = \"{SESSION}\"\n",
     ],
-    ids=["co-author-only", "prose-and-product-url", "git-comment-lines"],
+    ids=["co-author-only", "prose-and-product-url", "verbose-diff"],
 )
 def test_hook_accepts_an_ordinary_message(tmp_path, message):
     result = _check(tmp_path, message)
@@ -117,6 +125,22 @@ def test_installer_keeps_a_different_existing_hook(tmp_path):
     assert result.returncode == 1
     assert "already exists" in result.stderr
     assert own.read_text(encoding="utf-8") == "#!/bin/sh\nexit 0\n"
+
+
+def test_installer_replaces_its_own_older_hook(tmp_path):
+    """The installed hook is a copy, so it goes stale when the script changes;
+    installing again must update it without asking for a manual delete."""
+    repo = _repo_with_scripts(tmp_path)
+    cmd = ["bash", str(repo / "ops" / "scripts" / INSTALLER.name)]
+    assert subprocess.run(cmd, capture_output=True).returncode == 0
+    source = repo / "ops" / "scripts" / HOOK.name
+    source.write_text(source.read_text(encoding="utf-8") + "# a later version\n", encoding="utf-8")
+
+    result = subprocess.run(cmd, capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
+    installed = (repo / ".git" / "hooks" / "commit-msg").read_text(encoding="utf-8")
+    assert installed.endswith("# a later version\n")
 
 
 def test_installer_can_be_run_again(tmp_path):

@@ -14,9 +14,10 @@ HOOK_DST="$(git -C "$CODE_ROOT" rev-parse --git-path hooks/commit-msg)"
 case "$HOOK_DST" in /*) ;; *) HOOK_DST="$CODE_ROOT/$HOOK_DST" ;; esac
 
 # A copy, not a link: a link into a worktree dangles once the worktree is
-# removed, and git skips a hook it cannot find without saying so.
-if [ -e "$HOOK_DST" ] && ! cmp -s "$HOOK_SRC" "$HOOK_DST"; then
-  echo "install-code-hooks: $HOOK_DST already exists and differs from $HOOK_SRC; not replacing it" >&2
+# removed, and git skips a hook it cannot find without saying so. An older
+# copy of our own hook (it carries the marker) is updated; anyone else's stays.
+if [ -e "$HOOK_DST" ] && ! grep -q 'sabnyx-commit-msg-hook' "$HOOK_DST"; then
+  echo "install-code-hooks: $HOOK_DST already exists and is not the sabnyx hook; not replacing it" >&2
   exit 1
 fi
 mkdir -p "$(dirname -- "$HOOK_DST")"
