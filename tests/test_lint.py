@@ -116,10 +116,8 @@ _ATLAS = _page(
 
 
 def _isolate_git(monkeypatch, root) -> None:
-    """Git with built-in defaults (core.quotePath on, no renames/hooks
-    config from the operator's ~/.gitconfig), and never a parent repo."""
-    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
-    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    """Never a parent repo. (conftest.py already keeps the operator's git
+    configuration out: built-in defaults, core.quotePath on, no hooks.)"""
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(root.parent))
 
 
@@ -353,8 +351,6 @@ def test_split_root_hook_validates_index_blobs(tmp_path, name, staged, unstaged,
     env = {
         **os.environ,
         "SABNYX_DATA_DIR": str(data),
-        "GIT_CONFIG_GLOBAL": os.devnull,
-        "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CEILING_DIRECTORIES": str(tmp_path),
     }
     subprocess.run(["git", "init", "-q"], cwd=data, check=True, env=env)
