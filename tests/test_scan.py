@@ -9,9 +9,13 @@ from click.testing import CliRunner
 from sabnyx import fm, ledger
 from sabnyx.schemas import ContradictionScan, ProposedObservation
 
+# Relative to now: a fixed date ages past health's CURRENCY_DAYS and turns
+# "fresh" into "stale" on its own.
+_RECENT = (datetime.now(UTC) - timedelta(days=30)).date().isoformat()
+
 
 def _atlas(
-    dir_, slug, description, *, type_="concept", last_verified="2026-06-12", promoted=True, body=""
+    dir_, slug, description, *, type_="concept", last_verified=_RECENT, promoted=True, body=""
 ):
     meta = {
         "type": type_,
