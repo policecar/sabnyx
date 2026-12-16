@@ -68,7 +68,8 @@ def title_from(text: str, n: int = 8) -> str:
 
 
 def vault_pulse() -> dict[str, int]:
-    """A terse vault pulse: counts of intake, atlas, and pending observations.
+    """A terse vault pulse: counts of intake, atlas, pending observations, and
+    intake that needs the operator (review_count).
 
     Computed without the full health command. Cost: the observation count
     parses every observation file on each poll (observations.load_all), and
@@ -80,6 +81,7 @@ def vault_pulse() -> dict[str, int]:
         "intake": len(list(paths.INTAKE.glob("*.md"))),
         "atlas": sum(1 for _ in paths.ATLAS.rglob("*.md")),
         "observations": len(obs.observations()),
+        "needs_review": review_count(),
     }
 
 

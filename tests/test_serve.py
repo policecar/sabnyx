@@ -440,6 +440,21 @@ def test_status_reply(tmp_vault, monkeypatch):
     assert "atlas:" in sent[0][1]
 
 
+def test_status_names_the_review_queue_only_when_nonempty(tmp_vault, monkeypatch):
+    from test_tend import _good_meta, _make_intake
+
+    from sabnyx.commands import serve
+
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    _make_intake(tmp_vault["INTAKE"], "from-laptop", _good_meta("note"))
+    assert serve._status().startswith("intake: 1  atlas: ")
+
+    _make_intake(
+        tmp_vault["INTAKE"], "from-phone", _good_meta("note", source_agent="sabnyx-telegram")
+    )
+    assert serve._status().startswith("intake: 2 (1 need you)  atlas: ")
+
+
 def test_serve_refuses_open(tmp_vault, monkeypatch):
     from sabnyx.commands import serve
 

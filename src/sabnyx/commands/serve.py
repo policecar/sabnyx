@@ -197,7 +197,11 @@ def _ingest(text: str, *, title: str, source_kind: str, source_url: str | None) 
 def _status() -> str:
     """A terse health pulse, computed without the full health command."""
     p = services.vault_pulse()
-    return f"intake: {p['intake']}  atlas: {p['atlas']}  pending observations: {p['observations']}"
+    review = f" ({p['needs_review']} need you)" if p["needs_review"] else ""
+    return (
+        f"intake: {p['intake']}{review}  atlas: {p['atlas']}  "
+        f"pending observations: {p['observations']}"
+    )
 
 
 def _dispatch_batch(updates: list[dict], trusted: set[str]) -> int:
