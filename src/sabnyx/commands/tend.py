@@ -557,7 +557,8 @@ def tend_cmd(
                                 action=item.action,
                                 reason=item.reason,
                                 decision="deferred_untrusted",
-                                extra={"source_agent": source_agent},
+                                # the operator's review starts from the LLM's type
+                                extra={"source_agent": source_agent, "atlas_type": item.atlas_type},
                             )
                             decided.add(path)
                             continue

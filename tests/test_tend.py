@@ -853,6 +853,16 @@ class TestTendLLMProvenanceGate:
         assert len(deferred_events) == 5
         for e in deferred_events:
             assert e.payload["source_agent"] == "sabnyx-telegram"
+            assert e.payload["atlas_type"] == "concept"
+
+        # the review queue offers the LLM's type, until the file changes
+        queue = svc_mod.review_queue()
+        assert [i.suggested_type for i in queue] == ["concept"] * 5
+        edited = tmp_vault["INTAKE"] / "note-0.md"
+        edited.write_text(edited.read_text() + "\nedited\n")
+        suggested = {i.slug: i.suggested_type for i in svc_mod.review_queue()}
+        assert suggested["note-0"] is None
+        assert suggested["note-1"] == "concept"
 
     def test_trusted_batch_promotes(self, tmp_vault, monkeypatch):
         """Positive twin: trusted source_agent still promotes via the LLM tier."""
