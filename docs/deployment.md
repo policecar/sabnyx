@@ -325,6 +325,21 @@ Then open `https://sabnyx.example.net/install.html` and scan the QR on the R1.
   Once the oldest deferred item has waited `--max-age-days` (default 7), the
   whole deferred batch is triaged even if the batch threshold hasn't been
   reached yet, so a slow-filling intake queue can't sit unreviewed indefinitely.
+- **Weekly review**: phone, URL and `new` captures have untrusted provenance,
+  so `tend` never promotes them; they wait in intake for you. Telegram
+  `/status`, the R1 status line, `sabnyx health` and every capture reply show
+  how many. On the laptop, in the DATA clone, `git pull` first, then with
+  `SABNYX_DATA_DIR` set:
+  ```bash
+  uv run sabnyx tend --retriage --threshold 1     # interactive; never --yes
+  uv run sabnyx promote vault/intake/<file>.md --as <type>   # one item, any verdict
+  ```
+  `tend` asks "apply promote … anyway?" (default No) for each item the LLM
+  would promote; an item it keeps needs `promote --as`. Then commit and push:
+  the ledger's union merge absorbs the server's concurrent appends. SSH to the
+  server works too. `--threshold 1` matters: below 5 items nothing is triaged
+  unless the oldest has waited 7 days. `--retriage` also resends settled
+  `keep` items (an LLM call; fine weekly).
 - **Laptop sync**: `git -C ~/src/sabnyx-vault pull` to get the server's changes;
   Obsidian edits + `git push` flow back through the hub. Union-merge keeps the
   ledger conflict-free.
