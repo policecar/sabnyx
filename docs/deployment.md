@@ -336,10 +336,10 @@ Then open `https://sabnyx.example.net/install.html` and scan the QR on the R1.
   ```
   `tend` asks "apply promote … anyway?" (default No) for each item the LLM
   would promote; an item it keeps needs `promote --as`. Then commit and push:
-  the ledger's union merge absorbs the server's concurrent appends. SSH to the
-  server works too. `--threshold 1` matters: below 5 items nothing is triaged
-  unless the oldest has waited 7 days. `--retriage` also resends settled
-  `keep` items (an LLM call; fine weekly).
+  the ledger's union merge absorbs the server's concurrent appends.
+  `--threshold 1` matters: below 5 items nothing is triaged unless the oldest
+  has waited 7 days. `--retriage` also resends settled `keep` items (an LLM
+  call; fine weekly).
 - **Laptop sync**: `git -C ~/src/sabnyx-vault pull` to get the server's changes;
   Obsidian edits + `git push` flow back through the hub. Union-merge keeps the
   ledger conflict-free.
