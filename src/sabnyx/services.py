@@ -19,19 +19,26 @@ route progress to a terminal or a string buffer.
   reweave queue (derived from atlas.promoted) carries the owed work. A Ctrl-C
   stays a KeyboardInterrupt even if the rollback fails, so tend's per-file
   `except Exception` cannot swallow it.
+@decision DEC-04: the review queue is defined by frontmatter, not the ledger
+@rationale: An intake file needs the operator iff its source_agent is not
+  trusted (the same test as Gate 6), or its frontmatter does not load. That
+  is readable from the file alone, so review_count() stays cheap enough for
+  every /status poll and capture reply; only review_queue() replays the
+  ledger, for ordering and the LLM's suggested type.
 """
 
 from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from datetime import date as date_cls
 from pathlib import Path
 
 from pydantic import ValidationError
 from rich.console import Console
 
-from . import context, ledger, llm, paths, retrieval, sources, spend, writers
+from . import config, context, fm, ledger, llm, paths, retrieval, sources, spend, util, writers
 from . import observations as obs
 from .schemas import AskAnswer, IngestChangeset, ModelRole, ProposedIntake, TriageBatch
 from .util import extract_wikilinks, slugify
@@ -61,7 +68,8 @@ def title_from(text: str, n: int = 8) -> str:
 
 
 def vault_pulse() -> dict[str, int]:
-    """A terse vault pulse: counts of intake, atlas, and pending observations.
+    """A terse vault pulse: counts of intake, atlas, pending observations, and
+    intake that needs the operator (review_count).
 
     Computed without the full health command. Cost: the observation count
     parses every observation file on each poll (observations.load_all), and
@@ -73,7 +81,147 @@ def vault_pulse() -> dict[str, int]:
         "intake": len(list(paths.INTAKE.glob("*.md"))),
         "atlas": sum(1 for _ in paths.ATLAS.rglob("*.md")),
         "observations": len(obs.observations()),
+        "needs_review": review_count(),
     }
+
+
+# -- review queue -----------------------------------------------------------------
+# Intake that tend will never promote unattended: untrusted provenance (Gate 6)
+# or frontmatter that does not load. It waits for the operator.
+
+# The operator's review step, named by every reminder.
+REVIEW_CMD = "sabnyx tend --retriage --threshold 1"
+
+
+@dataclass(frozen=True)
+class ReviewItem:
+    path: Path
+    slug: str  # path.stem
+    created_at: datetime  # intake_created_at()
+    intake_type: str | None  # None when frontmatter is invalid
+    description: str | None
+    source_agent: str | None
+    suggested_type: str | None  # the LLM's atlas_type, from a current decision only
+    reason: str | None
+
+
+def intake_created_at(path: Path, created_ts: dict[str, datetime]) -> datetime:
+    """When an intake file was created, timezone-aware. Falls through on a miss:
+
+    1. the ledger's ``intake.created`` ts for this subject (``created_ts``,
+       first event wins) — independent of any later frontmatter edit;
+    2. frontmatter ``created`` / ``source_date``, when the frontmatter loads;
+    3. file mtime, for a file whose frontmatter is missing or invalid —
+       ordering only, never treated as knowledge data.
+    """
+    ts = created_ts.get(str(path.relative_to(paths.DATA_ROOT)))
+
+    if ts is None:
+        meta = _intake_meta(path)
+        if meta is not None:
+            raw = meta.get("created") or meta.get("source_date")
+            try:
+                if isinstance(raw, str):
+                    ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                elif isinstance(raw, datetime):
+                    ts = raw
+                elif isinstance(raw, date_cls):
+                    ts = datetime(raw.year, raw.month, raw.day, tzinfo=UTC)
+            except ValueError:
+                # A hand-edited or legacy non-ISO `created` falls to mtime;
+                # it must not abort the caller.
+                ts = None
+
+    if ts is None:
+        ts = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+    elif ts.tzinfo is None:
+        ts = ts.replace(tzinfo=UTC)
+    return ts
+
+
+def _intake_meta(path: Path) -> dict | None:
+    """The file's frontmatter, or None when it does not load. Never raises:
+    a broken file is the operator's to look at, not a reason to fail."""
+    try:
+        meta, _body, _kind = fm.load(path)
+    except Exception:  # noqa: BLE001 — any failure means "operator must look"
+        return None
+    return meta
+
+
+def _needs_review(meta: dict | None, trusted: set[str]) -> bool:
+    return meta is None or meta.get("source_agent") not in trusted
+
+
+def review_count() -> int:
+    """How many intake files wait for the operator. Frontmatter only, no ledger.
+
+    Parses every intake file per call (each /status poll, each capture reply).
+    An mtime-keyed cache is the fix if that ever matters.
+    """
+    trusted = config.trusted_sources()
+    return sum(1 for p in paths.INTAKE.glob("*.md") if _needs_review(_intake_meta(p), trusted))
+
+
+def review_count_or_zero() -> int:
+    """review_count() for a capture reply: the reminder is best effort, so a
+    failure yields 0 (no reminder) and never breaks the reply it rides on."""
+    try:
+        return review_count()
+    except Exception:  # noqa: BLE001 — the capture already succeeded
+        return 0
+
+
+def review_reminder() -> str | None:
+    """The CLI's line after a capture: the queue size and the command that
+    works it off. None when nothing waits (or the count failed)."""
+    n = review_count_or_zero()
+    return f"{n} waiting for review — {REVIEW_CMD}" if n else None
+
+
+def review_queue() -> list[ReviewItem]:
+    """The intake files that wait for the operator, oldest first (then slug).
+
+    One ledger replay supplies creation times and each subject's latest
+    triage.decided. Its suggested type and reason are used only while its
+    content_hash matches the file: an edited file has no current suggestion.
+    """
+    trusted = config.trusted_sources()
+    pending: list[tuple[Path, dict | None]] = []
+    for p in sorted(paths.INTAKE.glob("*.md")):
+        meta = _intake_meta(p)
+        if _needs_review(meta, trusted):
+            pending.append((p, meta))
+    if not pending:
+        return []
+
+    created_ts: dict[str, datetime] = {}
+    decisions: dict[str, dict] = {}
+    for e in ledger.replay():
+        if e.kind == "intake.created":
+            created_ts.setdefault(e.subject, e.ts)
+        elif e.kind == "triage.decided":
+            decisions[e.subject] = e.payload
+
+    items: list[ReviewItem] = []
+    for p, meta in pending:
+        decision = decisions.get(str(p.relative_to(paths.DATA_ROOT)))
+        if decision is not None and decision.get("content_hash") != util.file_hash(p):
+            decision = None
+        items.append(
+            ReviewItem(
+                path=p,
+                slug=p.stem,
+                created_at=intake_created_at(p, created_ts),
+                intake_type=meta.get("type") if meta else None,
+                description=meta.get("description") if meta else None,
+                source_agent=meta.get("source_agent") if meta else None,
+                suggested_type=decision.get("atlas_type") if decision else None,
+                reason=decision.get("reason") if decision else None,
+            )
+        )
+    items.sort(key=lambda i: (i.created_at, i.slug))
+    return items
 
 
 # -- promote (reusable service) -------------------------------------------------

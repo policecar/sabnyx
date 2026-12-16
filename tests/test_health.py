@@ -304,3 +304,26 @@ def test_health_broken_link_path_with_markup_prints_literally(tmp_vault):
     assert (
         "vault/atlas/concepts/made-up-[red]heron[/red].md  -> [[made-up-nowhere]]" in result.output
     )
+
+
+def test_needs_review_row_always_hint_only_when_nonempty(tmp_vault, monkeypatch):
+    from rich.console import Console
+    from test_tend import _good_meta, _make_intake
+
+    from sabnyx.commands import health as health_mod
+
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    monkeypatch.setattr(health_mod, "_console", lambda: Console(width=100, no_color=True))
+    hint = "needs review: sabnyx tend --retriage --threshold 1"
+
+    _make_intake(tmp_vault["INTAKE"], "from-laptop", _good_meta("note"))
+    out = CliRunner().invoke(health_mod.health_cmd, ["--quick"], catch_exceptions=False).output
+    assert re.search(r"needs review \(operator\)\s*│\s*0 │", out)
+    assert hint not in out
+
+    _make_intake(
+        tmp_vault["INTAKE"], "from-phone", _good_meta("note", source_agent="sabnyx-telegram")
+    )
+    out = CliRunner().invoke(health_mod.health_cmd, ["--quick"], catch_exceptions=False).output
+    assert re.search(r"needs review \(operator\)\s*│\s*1 │", out)
+    assert hint in out

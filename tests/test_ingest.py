@@ -528,3 +528,33 @@ def test_walk_vault_md_excludes_sources(tmp_vault):
     walked = util.walk_vault_md(tmp_vault["VAULT"])
     assert all(paths_mod.SOURCES not in p.parents for p in walked)
     assert (tmp_vault["INTAKE"] / "x.md") in found
+
+
+REMINDER = "waiting for review — sabnyx tend --retriage --threshold 1"
+
+
+def test_ingest_without_backlog_prints_no_reminder(tmp_vault, monkeypatch):
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    # stdin ingest is trusted provenance, so its own file does not wait
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "Src", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "ingest complete (2 file(s))" in result.output  # note + observation
+    assert REMINDER not in result.output
+
+
+def test_ingest_names_the_review_queue_only_after_a_write(tmp_vault, monkeypatch):
+    from test_tend import _good_meta, _make_intake
+
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    _make_intake(
+        tmp_vault["INTAKE"], "from-phone", _good_meta("note", source_agent="sabnyx-telegram")
+    )
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "Src", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert f"1 {REMINDER}" in result.output
+
+    # same proposal again: nothing new is written, so no reminder
+    result, _ = _run_ingest(tmp_vault, monkeypatch, ["--stdin", "--title", "Src 2", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert "ingest complete (0 file(s))" in result.output
+    assert REMINDER not in result.output

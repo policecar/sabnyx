@@ -14,11 +14,11 @@ device surface.
 
 One small, stable JSON seam. Every request carries `Authorization: Bearer <key>`.
 
-| Method | Route     | Body     | Returns                            |
-| ------ | --------- | -------- | ---------------------------------- |
-| POST   | `/ingest` | `{text}` | `{text, filed:[...]}`              |
-| POST   | `/ask`    | `{text}` | `{text, cited:[...]}`              |
-| GET    | `/status` | —        | `{intake, atlas, observations}`    |
+| Method | Route     | Body     | Returns                                       |
+| ------ | --------- | -------- | --------------------------------------------- |
+| POST   | `/ingest` | `{text}` | `{text, filed:[...]}`                         |
+| POST   | `/ask`    | `{text}` | `{text, cited:[...]}`                         |
+| GET    | `/status` | —        | `{intake, atlas, observations, needs_review}` |
 
 Bad/missing key → `401`. Empty/oversized/invalid body → `400`/`413`.
 

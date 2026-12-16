@@ -202,3 +202,20 @@ def test_ask_cli_shows_notice_when_capture_dropped(tmp_vault, monkeypatch):
     assert result.exit_code == 0, result.output
     assert "Markdown is the surface" in result.output
     assert "capture proposal was dropped" in result.output
+
+
+REMINDER = "waiting for review — sabnyx tend --retriage --threshold 1"
+
+
+def test_ask_capture_names_the_review_queue(tmp_vault, monkeypatch):
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    result, _ = _run_ask(monkeypatch, ["what surface should agents get?", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert f"1 {REMINDER}" in result.output  # an ask capture is untrusted
+
+
+def test_ask_capture_without_backlog_prints_no_reminder(tmp_vault, monkeypatch):
+    monkeypatch.setenv("SABNYX_TRUSTED_SOURCES", "sabnyx-ingest,sabnyx-ask")
+    result, _ = _run_ask(monkeypatch, ["what surface should agents get?", "--yes"])
+    assert result.exit_code == 0, result.output
+    assert REMINDER not in result.output

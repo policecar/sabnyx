@@ -19,7 +19,7 @@
 //   POST /ask    {text} -> {text, cited:[...]}  plus one of captured,
 //                           already_captured (path) or capture_error (text)
 //                           when the answer proposed a capture
-//   GET  /status        -> {intake, atlas, observations}
+//   GET  /status        -> {intake, atlas, observations, needs_review}
 
 // Same origin by default — correct when the server runs with
 // `serve-http --static creations` (recommended): the page and the API share one

@@ -100,3 +100,5 @@ def ask_cmd(question: str, role: ModelRole | None, capture_flag: bool | None, ye
     out = services.capture_answer(pi, question=question, console=console)
     if out.kind == "written":
         console.print("[green]captured[/green] — triage will route it like any intake")
+        if reminder := services.review_reminder():
+            console.print(reminder)
