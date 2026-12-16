@@ -41,7 +41,7 @@ from __future__ import annotations
 
 import contextlib
 import re
-from datetime import UTC, date, datetime
+from datetime import datetime
 from pathlib import Path
 from types import TracebackType
 
@@ -56,6 +56,7 @@ from ..services import (
     ACTOR_TEND,
     AutoPromoteDecision,
     auto_promote_decision,
+    intake_created_at,
     promote_file,
     triage_batch,
 )
@@ -201,50 +202,13 @@ def _item_age_days(
 ) -> float:
     """Age in days of a deferred intake file, for the age-based triage fallback.
 
-    A pure, clock-injectable function so tests don't need to sleep or
-    monkeypatch time globally. Priority, falling through on a miss:
-
-      1. the ledger's ``intake.created`` ts for this subject (``created_ts``,
-         built by ``_ledger_memory``) — authoritative and independent of any
-         later frontmatter edit;
-      2. frontmatter ``created`` / ``source_date``, when the file's own
-         frontmatter loads and validates;
-      3. file mtime, the last resort for a file whose frontmatter is missing
-         or invalid — scheduling only, never treated as knowledge data.
+    Clock-injectable so tests need not sleep or patch time. The creation time
+    comes from ``services.intake_created_at`` (ledger, then frontmatter, then
+    mtime), shared with the review queue's ordering.
     """
     if now is None:
         now = ledger.now()
-
-    subject = str(path.relative_to(DATA_ROOT))
-    ts = created_ts.get(subject)
-
-    if ts is None:
-        try:
-            meta, _body, _kind = fm.load(path)
-        except Exception:
-            meta = None
-        if meta is not None:
-            raw = meta.get("created") or meta.get("source_date")
-            try:
-                if isinstance(raw, str):
-                    ts = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-                elif isinstance(raw, datetime):
-                    ts = raw
-                elif isinstance(raw, date):
-                    ts = datetime(raw.year, raw.month, raw.day, tzinfo=UTC)
-            except ValueError:
-                # A non-ISO `created` string must fall to mtime, not abort
-                # the whole tend run — frontmatter is schema-validated on
-                # write, but a hand-edited or legacy file isn't guaranteed to
-                # still parse.
-                ts = None
-
-    if ts is None:
-        ts = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
-    elif ts.tzinfo is None:
-        ts = ts.replace(tzinfo=UTC)
-
-    return (now - ts).total_seconds() / 86400.0
+    return (now - intake_created_at(path, created_ts)).total_seconds() / 86400.0
 
 
 def _reweave_pending(*, dry_run: bool, yes: bool, console: Console) -> int:
