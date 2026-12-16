@@ -172,6 +172,13 @@ def review_count_or_zero() -> int:
         return 0
 
 
+def review_reminder() -> str | None:
+    """The CLI's line after a capture: the queue size and the command that
+    works it off. None when nothing waits (or the count failed)."""
+    n = review_count_or_zero()
+    return f"{n} waiting for review — {REVIEW_CMD}" if n else None
+
+
 def review_queue() -> list[ReviewItem]:
     """The intake files that wait for the operator, oldest first (then slug).
 

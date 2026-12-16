@@ -526,3 +526,79 @@ def test_serve_once_reports_a_failed_acknowledgement(tmp_vault, monkeypatch):
     assert result.exit_code == 1
     assert "not acknowledged" in result.output
     assert calls == [(None, 30), (11, 0)]
+
+
+# -- capture reminder: replies that file into intake end with the queue size --
+
+
+def test_capture_reply_ends_with_the_review_count(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    _fake_llm(monkeypatch)
+    sent: list[tuple] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append((chat, text)))
+
+    serve._dispatch_batch([_update(1, "remember buy milk"), _update(2, "/status")], {"555"})
+
+    assert "filed 1" in sent[0][1]
+    assert sent[0][1].endswith("\n(1 waiting for review)")
+    assert "waiting for review" not in sent[1][1]  # only replies that filed something
+
+
+def test_ask_capture_reply_ends_with_the_review_count(tmp_vault, monkeypatch):
+    from sabnyx import llm
+    from sabnyx.commands import serve
+
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    capturing = AskAnswer(
+        answer="The sky is blue.",
+        cited=[],
+        capture=ProposedIntake(
+            type="thought",
+            title="Why the sky is blue",
+            description="Rayleigh scattering favours short wavelengths in clear air.",
+            tags=[],
+            body="Short wavelengths scatter more.",
+        ),
+    )
+    monkeypatch.setattr(llm, "parse_structured", lambda **kw: capturing)
+    sent: list[tuple] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append((chat, text)))
+
+    serve._dispatch_batch([_update(1, "/ask why is the sky blue?")], {"555"})
+
+    assert "(captured to " in sent[0][1]
+    assert sent[0][1].endswith(")\n(1 waiting for review)")
+
+
+def test_no_reminder_when_nothing_waits(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TRUSTED_SOURCES", "sabnyx-ingest,sabnyx-telegram")
+    _fake_llm(monkeypatch)
+    sent: list[tuple] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append((chat, text)))
+
+    serve._dispatch_batch([_update(1, "remember buy milk")], {"555"})
+
+    assert "filed 1" in sent[0][1]
+    assert "waiting for review" not in sent[0][1]
+
+
+def test_a_failing_count_never_breaks_the_capture_reply(tmp_vault, monkeypatch):
+    from sabnyx import services
+    from sabnyx.commands import serve
+
+    def boom():
+        raise OSError("intake unreadable")
+
+    monkeypatch.setattr(services, "review_count", boom)
+    _fake_llm(monkeypatch)
+    sent: list[tuple] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append((chat, text)))
+
+    serve._dispatch_batch([_update(1, "remember buy milk")], {"555"})
+
+    assert "filed 1" in sent[0][1]
+    assert "waiting for review" not in sent[0][1]

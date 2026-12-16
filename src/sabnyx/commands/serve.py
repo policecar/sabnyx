@@ -137,7 +137,7 @@ def handle(env: NormalizedEnvelope) -> str:
                 reply += "\n\n(vault busy — not captured; try again shortly)"
             else:
                 if out.kind == "written":
-                    reply += f"\n\n(captured to {out.rel})"
+                    reply = _with_review_reminder(reply + f"\n\n(captured to {out.rel})")
                 elif out.kind == "exists":
                     reply += f"\n\n(already captured as {out.rel})"
         return reply
@@ -190,8 +190,16 @@ def _ingest(text: str, *, title: str, source_kind: str, source_url: str | None) 
     except SpendCapExceeded as e:
         return str(e)
     if written:
-        return f"{head}\n\nfiled {len(written)}: " + ", ".join(written)
+        return _with_review_reminder(f"{head}\n\nfiled {len(written)}: " + ", ".join(written))
     return f"{head}\n\n(nothing new filed)"
+
+
+def _with_review_reminder(reply: str) -> str:
+    """End a reply that filed into intake with the review queue size: the
+    reminder arrives exactly when the queue grows. Best effort, after the
+    write and outside vault_lock."""
+    n = services.review_count_or_zero()
+    return f"{reply}\n({n} waiting for review)" if n else reply
 
 
 def _status() -> str:
