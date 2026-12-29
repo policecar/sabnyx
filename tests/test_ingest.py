@@ -355,6 +355,88 @@ def test_ingest_extraction_failure_retains_and_reuses_capture(tmp_vault, monkeyp
     assert written
 
 
+def test_chat_ingest_says_when_it_truncates(tmp_vault, monkeypatch):
+    """Telegram and the R1 reply with ingest_text's summary: the sender must
+    learn that part of the source was not read, as the CLI operator does."""
+    from rich.console import Console
+
+    from sabnyx import services
+
+    monkeypatch.setattr(sources, "MAX_SOURCE_CHARS", 50)
+    monkeypatch.setattr(services.llm, "parse_structured", lambda **kw: CANNED)
+
+    summary, written = services.ingest_text(
+        text="word " * 100,
+        title="Long Message",
+        source_kind="manual",
+        source_url=None,
+        console=Console(quiet=True),
+    )
+
+    assert written
+    stored = (tmp_vault["SOURCES"] / "long-message.md").read_text(encoding="utf-8")
+    assert len(stored) == 50  # the cut happened
+    assert "source cut to 50 of 500 characters" in summary, summary
+
+
+def test_chat_ingest_repeat_of_a_cut_source_still_says_so(tmp_vault, monkeypatch):
+    from rich.console import Console
+
+    from sabnyx import services
+
+    monkeypatch.setattr(sources, "MAX_SOURCE_CHARS", 50)
+    monkeypatch.setattr(services.llm, "parse_structured", lambda **kw: CANNED)
+
+    def ingest():
+        return services.ingest_text(
+            text="word " * 100,
+            title="Long Message",
+            source_kind="manual",
+            source_url=None,
+            console=Console(quiet=True),
+        )
+
+    ingest()
+
+    summary, written = ingest()
+
+    assert summary.startswith("already ingested as vault/sources/long-message.md")
+    assert summary.endswith("source cut to 50 of 500 characters; the rest was not read.")
+    assert written == []
+
+
+def test_chat_ingest_within_the_limit_says_nothing_about_cutting(tmp_vault, monkeypatch):
+    from rich.console import Console
+
+    from sabnyx import services
+
+    monkeypatch.setattr(services.llm, "parse_structured", lambda **kw: CANNED)
+
+    summary, _written = services.ingest_text(
+        text="a short message",
+        title="Short",
+        source_kind="manual",
+        source_url=None,
+        console=Console(quiet=True),
+    )
+
+    assert summary == CANNED.summary
+
+
+def test_telegram_reply_carries_the_cut_notice(tmp_vault, monkeypatch):
+    from sabnyx import services
+    from sabnyx.commands import serve
+
+    monkeypatch.setattr(sources, "MAX_SOURCE_CHARS", 50)
+    monkeypatch.setattr(services.llm, "parse_structured", lambda **kw: CANNED)
+
+    reply = serve._ingest(
+        "word " * 100, title="Long Message", source_kind="manual", source_url=None
+    )
+
+    assert "source cut to 50 of 500 characters" in reply
+
+
 def test_ingest_cli_extraction_failure_retains_capture(tmp_vault, monkeypatch):
     from sabnyx.commands import ingest as ingest_mod
 
