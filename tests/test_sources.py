@@ -155,7 +155,14 @@ def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
     body = f'<p>words</p><img src="data:image/png;base64,{_PNG}"><p>more words</p>'
 
     class _Resp:
-        headers = type("H", (), {"get_content_charset": staticmethod(lambda: "utf-8")})()
+        headers = type(
+            "H",
+            (),
+            {
+                "get_content_charset": staticmethod(lambda: "utf-8"),
+                "get_content_type": staticmethod(lambda: "text/html"),
+            },
+        )()
 
         def read(self, n: int) -> bytes:
             return body.encode()[:n]
@@ -218,10 +225,6 @@ def _stub_fetch(monkeypatch, resp: _HttpResp) -> None:
     monkeypatch.setattr(sources.urllib.request, "build_opener", lambda *h: _Opener())
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S4: fetch_url decodes application/pdf as text instead of refusing it",
-)
 def test_s4_fetch_url_refuses_a_pdf_response(monkeypatch):
     _stub_fetch(monkeypatch, _HttpResp(PDF_BYTES, "application/pdf"))
     with pytest.raises(RuntimeError, match="could not fetch"):
@@ -243,11 +246,48 @@ def _incomplete_read() -> Exception:
     ],
     ids=["incomplete-read", "connection-reset", "unknown-charset"],
 )
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S4: fetch_url lets this failure escape instead of raising 'could not fetch'",
-)
 def test_s4_fetch_url_wraps_read_failures(monkeypatch, resp, label):
     _stub_fetch(monkeypatch, resp)
     with pytest.raises(RuntimeError, match="could not fetch"):
         sources.fetch_url("https://example.com/page")
+
+
+@pytest.mark.parametrize(
+    "content_type",
+    [
+        "text/plain; charset=utf-8",
+        "application/xhtml+xml",
+        "application/rss+xml",
+        "application/json",
+    ],
+)
+def test_fetch_url_accepts_text_like_types(monkeypatch, content_type):
+    _stub_fetch(monkeypatch, _HttpResp(b"<p>words</p>", content_type))
+    assert sources.fetch_url("https://example.com/page") == "<p>words</p>"
+
+
+@pytest.mark.parametrize("content_type", ["image/png", "application/octet-stream"])
+def test_fetch_url_refuses_other_types(monkeypatch, content_type):
+    _stub_fetch(monkeypatch, _HttpResp(b"words", content_type))
+    with pytest.raises(RuntimeError, match=f"not a text response \\({content_type}\\)"):
+        sources.fetch_url("https://example.com/page")
+
+
+def test_fetch_url_refuses_a_binary_body_served_as_text(monkeypatch):
+    _stub_fetch(monkeypatch, _HttpResp(PDF_BYTES, "text/html"))
+    with pytest.raises(RuntimeError, match="body is binary"):
+        sources.fetch_url("https://example.com/page")
+
+
+@pytest.mark.parametrize(
+    ("data", "binary"),
+    [
+        (b"%PDF-1.4\nplain ascii after the magic", True),
+        (b"text with a \x00 in it", True),
+        (b"x" * 8000 + b"\x00", False),  # past the sniffed prefix
+        ("caf\xe9 in UTF-8".encode(), False),
+        ("caf\xe9 in Latin-1".encode("latin-1"), False),  # text, decoded with replacement
+    ],
+)
+def test_looks_binary(data, binary):
+    assert sources.looks_binary(data) is binary

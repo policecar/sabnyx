@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import http.client
 import ipaddress
 import os
 import re
 import secrets
 import socket
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Iterator
@@ -39,6 +39,25 @@ MAX_FETCH_BYTES = 8 * 1024 * 1024
 _ALLOWED_SCHEMES = frozenset({"http", "https"})
 
 _ARXIV_HINTS = ("arxiv.org", "doi.org", ".pdf")
+
+# A NUL byte this early, or the PDF magic, means the bytes are not text: git
+# uses the same NUL test. Sources are text only (ADR 0005).
+_SNIFF_BYTES = 8000
+
+
+def looks_binary(data: bytes) -> bool:
+    """True for bytes that are not text: a PDF, or a NUL in the first 8000."""
+    return data.startswith(b"%PDF-") or b"\x00" in data[:_SNIFF_BYTES]
+
+
+def _is_text_type(media_type: str) -> bool:
+    """text/*, and the markup and data formats served as application/*."""
+    main, _, sub = media_type.partition("/")
+    return (
+        main == "text"
+        or (main == "application" and sub in ("xml", "json", "javascript"))
+        or sub.endswith(("+xml", "+json"))
+    )
 
 
 def classify_depth(text: str, source_url: str | None = None) -> ExtractionDepth:
@@ -180,18 +199,29 @@ def fetch_url(url: str, timeout: int = 30) -> str:
 
     Hardened against SSRF: http(s) only, internal/reserved addresses refused,
     redirects re-validated per hop, and the body capped at MAX_FETCH_BYTES.
+
+    Text only: a response whose Content-Type is not text-like (a PDF, an
+    image) or whose body looks binary is refused. Every failure, the read
+    and the decode included, raises RuntimeError("could not fetch ...").
     """
     try:
         _guard_url(url)
         opener = urllib.request.build_opener(_GuardedRedirectHandler())
         req = urllib.request.Request(url, headers={"User-Agent": "sabnyx/0.1 (+knowledge vault)"})
         with opener.open(req, timeout=timeout) as resp:  # noqa: S310 — scheme guarded above
+            media_type = resp.headers.get_content_type()
+            if not _is_text_type(media_type):
+                raise ValueError(f"not a text response ({media_type}); sources are text only")
             charset = resp.headers.get_content_charset() or "utf-8"
             # read at most MAX_FETCH_BYTES: bounded memory even if the server
             # lies about (or omits) Content-Length.
             raw = resp.read(MAX_FETCH_BYTES)
+        if looks_binary(raw):
+            raise ValueError(f"the {media_type} response body is binary; sources are text only")
         return strip_data_uris(raw.decode(charset, errors="replace"))
-    except (urllib.error.URLError, TimeoutError, ValueError, socket.gaierror) as e:
+    # OSError covers URLError, timeouts, DNS and a reset connection;
+    # HTTPException a short read; LookupError a charset Python does not know.
+    except (OSError, http.client.HTTPException, ValueError, LookupError) as e:
         raise RuntimeError(f"could not fetch {url}: {e}") from e
 
 
