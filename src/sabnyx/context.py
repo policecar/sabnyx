@@ -175,6 +175,23 @@ def excerpts(
 ) -> str:
     """Description + body excerpt per file — the richer context block.
 
+    The text of ``render_excerpts``; see there.
+    """
+    return render_excerpts(index, exclude, excerpt_chars, total_chars, order)[0]
+
+
+def render_excerpts(
+    index: dict[str, Path],
+    exclude: Path | None = None,
+    excerpt_chars: int = EXCERPT_CHARS,
+    total_chars: int = TOTAL_CHARS,
+    order: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    """The excerpt block, and the slugs it holds in the order they appear.
+
+    A file the budget leaves out, or that does not load, is not in the list;
+    one whose excerpt was trimmed to fit is.
+
     ``order`` lets a retriever supply a relevance ranking (slugs first-to-last);
     slugs absent from ``index`` are skipped. When ``None`` the files render in
     slug order — the default the seam preserves byte-for-byte.
@@ -184,6 +201,7 @@ def excerpts(
     trim marker), and iteration stops once the budget is spent.
     """
     parts: list[str] = []
+    included: list[str] = []
     budget = total_chars
     slugs = order if order is not None else sorted(index)
     for slug in slugs:
@@ -210,4 +228,5 @@ def excerpts(
             excerpt = excerpt[:remaining].rstrip() + " […]"
         budget -= header_len + len(excerpt)
         parts += [*header, excerpt, ""]
-    return "\n".join(parts) if parts else "(empty)"
+        included.append(slug)
+    return ("\n".join(parts) if parts else "(empty)"), included
