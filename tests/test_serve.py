@@ -468,6 +468,7 @@ def test_serve_once_drains(tmp_vault, monkeypatch):
     from sabnyx.commands import serve
 
     monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "555")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")  # never sent: get_updates is stubbed
     _fake_llm(monkeypatch)
     monkeypatch.setattr(telegram, "get_updates", lambda offset, timeout=30: [_update(1, "/status")])
     sent: list[tuple] = []
@@ -483,6 +484,7 @@ def _serve_once_with_polls(monkeypatch, polls):
     from sabnyx.commands import serve
 
     monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "555")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")  # never sent: get_updates is stubbed
     _fake_llm(monkeypatch)
     calls: list[tuple] = []
 
@@ -624,10 +626,6 @@ def _fail_after_three_sleeps(monkeypatch) -> None:
     monkeypatch.setattr(serve.time, "sleep", sleep)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S12: serve --once never exits while the poll fails (continue skips the once check)",
-)
 def test_s12_serve_once_exits_when_the_poll_fails(tmp_vault, monkeypatch):
     from sabnyx.commands import serve
 
@@ -648,20 +646,12 @@ def test_s12_serve_once_exits_when_the_poll_fails(tmp_vault, monkeypatch):
     assert result.exit_code == 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S12: a missing SABNYX_TELEGRAM_TOKEN is reported as 'getUpdates failed: ValueError'",
-)
 def test_s12_missing_token_is_named(monkeypatch):
     monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
     with pytest.raises(Exception, match="SABNYX_TELEGRAM_TOKEN"):
         telegram.get_updates(None)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S12: serve with no token retries forever instead of exiting at startup",
-)
 def test_s12_serve_without_a_token_exits(tmp_vault, monkeypatch):
     from sabnyx.commands import serve
 

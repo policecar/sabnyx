@@ -304,6 +304,13 @@ def serve_cmd(once: bool, timeout: int) -> None:
             "every sender would be trusted. Refusing to run open."
         )
         raise SystemExit(2)
+    # A missing token is not transient: stop before "serving", so a unit
+    # without one fails at once instead of polling and retrying forever.
+    try:
+        telegram.token()
+    except ValueError as e:
+        console.print(f"[red]{e}[/red]; serve cannot poll Telegram without it.")
+        raise SystemExit(2) from e
 
     if not once:  # a --once run is not a daemon (and tests run it in-process)
         exit_cleanly_on_sigterm()
@@ -313,6 +320,9 @@ def serve_cmd(once: bool, timeout: int) -> None:
         try:
             updates = telegram.get_updates(offset, timeout=timeout)
         except Exception as e:  # noqa: BLE001 — transient network; back off and retry
+            if once:  # one pass, no retry: a cron run must end and say why
+                console.print(f"[red]poll error:[/red] {escape(str(e))}")
+                raise SystemExit(1) from e
             console.print(f"[dim]poll error: {e}; retrying in 5s[/dim]")
             time.sleep(5)
             continue
