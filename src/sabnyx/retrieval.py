@@ -13,8 +13,10 @@ the char budget this only reorders — full recall is preserved. Once the
 vault outgrows the budget, the ranking decides who survives truncation, so
 relevance-prioritised degradation is graceful and the moment grep starts
 dropping relevant pages becomes observable — the concrete trigger to add a
-vector retriever (see ``docs/plans/build-out-plan.md``). No query (e.g. the
-contradiction ``scan``) → today's byte-for-byte full dump.
+vector retriever (see ``docs/plans/build-out-plan.md``). No query (an empty
+``ask`` or ``reweave`` query) → today's byte-for-byte full dump. The
+contradiction ``scan`` wants that dump and needs to know which pages it
+holds, so it calls ``context.render_excerpts`` directly.
 
 Switch implementations with ``SABNYX_RETRIEVER`` (default ``grep``).
 
@@ -88,8 +90,8 @@ class Retriever(Protocol):
     """Selects vault bodies for a query and renders them as an excerpt block.
 
     Returns the same shape ``context.excerpts`` produces today (so call sites
-    are unchanged). ``query`` is ``None``/empty when the caller wants the whole
-    set (e.g. the contradiction scan).
+    are unchanged). ``query`` is ``None``/empty when the caller has nothing
+    to rank by; the whole set is rendered then.
     """
 
     name: str

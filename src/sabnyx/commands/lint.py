@@ -42,6 +42,12 @@ def _lintable(path: Path) -> bool:
     )
 
 
+def _shown(path: Path) -> str:
+    """DATA_ROOT-relative when under it; a file passed from elsewhere, which
+    lint also checks, by its absolute path."""
+    return str(path.relative_to(DATA_ROOT)) if path.is_relative_to(DATA_ROOT) else str(path)
+
+
 def _gate_4_containment(path: Path, meta: dict, kind: str) -> list[str]:
     """Gate 4: tier boundaries.
 
@@ -211,7 +217,10 @@ def lint_cmd(files: tuple[Path, ...], staged: bool) -> None:
             console.print(Text(f"could not inspect staged files: {e}", style="red"), soft_wrap=True)
             sys.exit(1)
     elif files:
-        targets = [f for f in files if _lintable(f)]
+        # Absolute, lexically (abspath: no symlink is followed): a relative
+        # argument is relative to the working directory, while the gate-4
+        # check and the report compare against DATA_ROOT-based paths.
+        targets = [p for f in files if _lintable(p := Path(os.path.abspath(f)))]
     else:
         targets = walk_vault_md(VAULT)
 
@@ -230,8 +239,8 @@ def lint_cmd(files: tuple[Path, ...], staged: bool) -> None:
         except ValueError:
             # No schema tier applies (domains/ carries its own per-topic
             # schema, SPEC §1) — skip with a note, like sources/ (ADR-0005).
-            # Only classification may skip: load() raises other ValueErrors
-            # (UnicodeDecodeError is one), and those are failures.
+            # Only classification may skip: other ValueErrors are failures
+            # (a staged blob that is not UTF-8 raises UnicodeDecodeError below).
             skipped += 1
             continue
         try:
@@ -265,9 +274,7 @@ def lint_cmd(files: tuple[Path, ...], staged: bool) -> None:
         table.add_column("Gate / error")
         for path, errs in failures:
             # Text, not markup: a file name or error may contain "[".
-            table.add_row(
-                Text(str(path.relative_to(DATA_ROOT))), Text("\n".join(f"- {e}" for e in errs))
-            )
+            table.add_row(Text(_shown(path)), Text("\n".join(f"- {e}" for e in errs)))
         console.print(table)
         console.print(f"[red]{len(failures)} file(s) failed lint[/red]")
         sys.exit(1)

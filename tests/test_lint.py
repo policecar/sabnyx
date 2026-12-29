@@ -423,7 +423,80 @@ class TestDomainsSkipped:
         result = _run_lint([])
         assert result.exit_code == 1, result.output
         assert "skipped" not in result.output
-        assert "parse error" in result.output
+        assert "not valid UTF-8" in result.output
+
+
+# -- relative FILE arguments (audit S8) ---------------------------------------------
+
+
+def test_s8_lint_relative_path_lists_the_failure(tmp_vault, monkeypatch):
+    from sabnyx.commands import lint as lint_mod
+
+    bad = _intake_meta(description="too short")
+    (tmp_vault["INTAKE"] / "bad.md").write_text(
+        "---\n" + "\n".join(f"{k}: {v}" for k, v in bad.items()) + "\n---\nbody\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_vault["DATA_ROOT"])
+
+    result = CliRunner().invoke(lint_mod.lint_cmd, ["vault/intake/bad.md"])
+
+    assert not isinstance(result.exception, ValueError), repr(result.exception)
+    assert result.exit_code == 1
+    assert "failed lint" in result.output
+
+
+def test_s8_lint_relative_path_accepts_a_valid_observation(tmp_vault, monkeypatch):
+    from rich.console import Console
+
+    from sabnyx import writers
+    from sabnyx.commands import lint as lint_mod
+    from sabnyx.schemas import ProposedObservation
+
+    outcome = writers.write_observation(
+        ProposedObservation(category="friction", title="a made-up friction", body="body text"),
+        producer="manual",
+        actor="sabnyx-cli",
+        console=Console(quiet=True),
+    )
+    assert outcome.path is not None
+    monkeypatch.chdir(tmp_vault["DATA_ROOT"])
+    rel = str(outcome.path.relative_to(tmp_vault["DATA_ROOT"]))
+    absolute = CliRunner().invoke(lint_mod.lint_cmd, [str(outcome.path)])
+    assert absolute.exit_code == 0, absolute.output  # the file is valid
+
+    result = CliRunner().invoke(lint_mod.lint_cmd, [rel])
+
+    assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+
+
+def test_lint_relative_path_with_dotdot_is_the_same_file(tmp_vault, monkeypatch):
+    bad = _intake_meta(description="too short")
+    fm.write(tmp_vault["INTAKE"] / "bad.md", bad, "body\n")
+    monkeypatch.chdir(tmp_vault["INTAKE"])
+
+    result = _run_lint(["../intake/bad.md"])
+
+    assert result.exit_code == 1, result.output
+    assert "vault/intake/bad.md" in result.output
+
+
+def test_lint_file_outside_the_data_root_is_reported_by_its_path(
+    tmp_vault, monkeypatch, tmp_path_factory
+):
+    """Explicitly passed files are linted wherever they live; one that fails
+    is named in full, not a ValueError from relative_to."""
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "intake"
+    elsewhere.mkdir()
+    page = elsewhere / "bad.md"
+    fm.write(page, _intake_meta(description="too short"), "body\n")
+    monkeypatch.setenv("COLUMNS", "400")  # the long tmp path on one line
+
+    result = _run_lint([str(page)])
+
+    assert not isinstance(result.exception, ValueError), repr(result.exception)
+    assert result.exit_code == 1
+    assert str(page) in result.output
 
 
 class TestDataRootUnderAFolderNamedReview:

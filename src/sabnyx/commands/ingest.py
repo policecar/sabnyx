@@ -69,7 +69,11 @@ def ingest_cmd(
 
     if url:
         url = sources.normalize_url(url)
-        text = sources.fetch_url(url)
+        try:
+            text = sources.fetch_url(url)
+        except RuntimeError as e:
+            console.print(f"[red]{escape(str(e))}[/red]")
+            sys.exit(1)
         src_title = title or url
         src_kind = "web"
     elif use_stdin:
@@ -81,7 +85,14 @@ def ingest_cmd(
         src_kind = "manual"
     else:
         assert source_file is not None
-        text = source_file.read_text(encoding="utf-8", errors="replace")
+        raw = source_file.read_bytes()
+        if sources.looks_binary(raw):
+            console.print(
+                f"[red]{escape(source_file.name)} is a binary file (a PDF, an image, ...); "
+                "ingest reads text only[/red]"
+            )
+            sys.exit(1)
+        text = raw.decode("utf-8", errors="replace")
         src_title = title or source_file.stem
         src_kind = "import"
 
@@ -92,7 +103,12 @@ def ingest_cmd(
     # -- 2. capture raw -------------------------------------------------------------
     # The model must read exactly what gets captured (Gate 3: the immutable
     # artifact is the audit record of the extraction input).
-    text = text[: sources.MAX_SOURCE_CHARS]
+    if len(text) > sources.MAX_SOURCE_CHARS:
+        console.print(
+            f"[yellow]source truncated to {sources.MAX_SOURCE_CHARS:,} of {len(text):,} "
+            "characters; the rest is not captured or read[/yellow]"
+        )
+        text = text[: sources.MAX_SOURCE_CHARS]
     src_path: Path | None = None
     if not dry_run:
         try:

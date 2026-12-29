@@ -26,7 +26,7 @@ import click
 from rich.console import Console
 from rich.markup import escape
 
-from .. import context, ledger, llm, paths, retrieval, writers
+from .. import context, ledger, llm, paths, writers
 from ..paths import ensure_tree
 from ..schemas import ContradictionScan, ModelRole, ProposedObservation
 
@@ -70,16 +70,24 @@ def scan_cmd(role: ModelRole, yes: bool, dry_run: bool) -> None:
         console.print("[dim]fewer than 2 atlas files; nothing to scan[/dim]")
         return
 
+    # The whole atlas in slug order, cut by the context budget. Not through
+    # the Retriever seam: ranking needs a query and the scan has none (every
+    # retriever renders this same block for no query), and the scan must
+    # know which pages the budget let through, to count them.
+    material, sent = context.render_excerpts(index)
     console.print(
-        f"scanning [bold]{len(index)}[/bold] atlas files  "
+        f"scanning [bold]{len(sent)}[/bold] of {len(index)} atlas files  "
         f"(role: {role}, model: {llm.model_for(role)})"
     )
+    if len(sent) < len(index):
+        console.print(
+            f"[yellow]{len(index) - len(sent)} atlas file(s) left out: past the context "
+            "budget, or they do not load[/yellow]"
+        )
 
     result = llm.parse_structured(
         task_system=_TASK_SYSTEM,
-        user="## Atlas (durable knowledge; excerpts)\n"
-        # Contradiction scan wants the whole atlas, not a query-ranked slice.
-        + retrieval.get_retriever().retrieve(None, index),
+        user="## Atlas (durable knowledge; excerpts)\n" + material,
         output_format=ContradictionScan,
         role=role,
         actor=ACTOR,
@@ -136,7 +144,7 @@ def scan_cmd(role: ModelRole, yes: bool, dry_run: bool) -> None:
             actor=ACTOR,
             subject="vault/atlas/",
             payload={
-                "files_scanned": len(index),
+                "files_scanned": len(sent),
                 "findings": len(findings),
                 "fresh": len(fresh),
                 "duplicates": dup,

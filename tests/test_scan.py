@@ -469,3 +469,62 @@ def test_health_currency_and_materia_gates(tmp_vault):
     assert audit.payload["untracked_provenance"] == 1  # only "untracked"
     # cost_ratio is a fixed-precision string (hashed payloads forbid floats).
     assert audit.payload["cost_ratio"] == "0.000"  # no intake files
+
+
+# -- the context budget (audit S5) ------------------------------------------------
+
+
+def test_s5_scan_reports_the_pages_it_actually_sent(tmp_vault, monkeypatch):
+    from sabnyx import llm
+    from sabnyx.commands import scan as scan_mod
+
+    pages = 130  # x 2,500 body chars each: past context.TOTAL_CHARS (300,000)
+    for i in range(pages):
+        _atlas(
+            tmp_vault["ATLAS_CONCEPTS"],
+            f"page-{i:03d}",
+            "a long enough description that satisfies the 30 char limit here",
+            body="x" * 3000,
+        )
+    prompts: list[str] = []
+
+    def fake(**kwargs):
+        prompts.append(kwargs["user"])
+        return ContradictionScan(summary="coherent", findings=[])
+
+    monkeypatch.setattr(llm, "parse_structured", fake)
+
+    result = CliRunner().invoke(scan_mod.scan_cmd, ["--yes"])
+
+    assert result.exit_code == 0, result.output
+    sent = prompts[0].count("\n### page-") + prompts[0].startswith("### page-")
+    reported = _kinds("scan.completed")[0].payload["files_scanned"]
+    assert sent < pages  # the budget did cut the atlas
+    assert reported == sent, f"ledger says {reported} files scanned; the model saw {sent}"
+
+
+def test_scan_says_how_many_pages_the_budget_left_out(tmp_vault, monkeypatch):
+    for i in range(130):
+        _atlas(
+            tmp_vault["ATLAS_CONCEPTS"],
+            f"page-{i:03d}",
+            "a page whose description is long enough to load",
+            body="x" * 3000,
+        )
+
+    result, calls = _run_scan(monkeypatch, ["--yes"], scan=ContradictionScan(summary="ok"))
+
+    assert result.exit_code == 0, result.output
+    sent = calls[0]["user"].count("\n### page-")
+    assert 0 < sent < 130
+    assert f"scanning {sent} of 130 atlas files" in result.output
+    assert f"{130 - sent} atlas file(s) left out" in result.output
+
+
+def test_scan_within_the_budget_reports_nothing_left_out(tmp_vault, monkeypatch):
+    _four_pages(tmp_vault)
+
+    result, _calls = _run_scan(monkeypatch, ["--yes"], scan=ContradictionScan(summary="ok"))
+
+    assert "scanning 4 of 4 atlas files" in result.output
+    assert "left out" not in result.output
