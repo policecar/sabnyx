@@ -424,3 +424,55 @@ class TestDomainsSkipped:
         assert result.exit_code == 1, result.output
         assert "skipped" not in result.output
         assert "parse error" in result.output
+
+
+# -- relative FILE arguments (audit S8) ---------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S8: lint with a relative FILE raises ValueError while printing the failure table",
+)
+def test_s8_lint_relative_path_lists_the_failure(tmp_vault, monkeypatch):
+    from sabnyx.commands import lint as lint_mod
+
+    bad = _intake_meta(description="too short")
+    (tmp_vault["INTAKE"] / "bad.md").write_text(
+        "---\n" + "\n".join(f"{k}: {v}" for k, v in bad.items()) + "\n---\nbody\n",
+        encoding="utf-8",
+    )
+    monkeypatch.chdir(tmp_vault["DATA_ROOT"])
+
+    result = CliRunner().invoke(lint_mod.lint_cmd, ["vault/intake/bad.md"])
+
+    assert not isinstance(result.exception, ValueError), repr(result.exception)
+    assert result.exit_code == 1
+    assert "failed lint" in result.output
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S8: lint with a relative FILE flags a valid observation as outside .observations/",
+)
+def test_s8_lint_relative_path_accepts_a_valid_observation(tmp_vault, monkeypatch):
+    from rich.console import Console
+
+    from sabnyx import writers
+    from sabnyx.commands import lint as lint_mod
+    from sabnyx.schemas import ProposedObservation
+
+    outcome = writers.write_observation(
+        ProposedObservation(category="friction", title="a made-up friction", body="body text"),
+        producer="manual",
+        actor="sabnyx-cli",
+        console=Console(quiet=True),
+    )
+    assert outcome.path is not None
+    monkeypatch.chdir(tmp_vault["DATA_ROOT"])
+    rel = str(outcome.path.relative_to(tmp_vault["DATA_ROOT"]))
+    absolute = CliRunner().invoke(lint_mod.lint_cmd, [str(outcome.path)])
+    assert absolute.exit_code == 0, absolute.output  # the file is valid
+
+    result = CliRunner().invoke(lint_mod.lint_cmd, [rel])
+
+    assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
