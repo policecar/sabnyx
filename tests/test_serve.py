@@ -682,3 +682,39 @@ def test_serve_daemon_without_a_token_stops_before_serving(tmp_vault, monkeypatc
     assert result.exit_code == 2
     assert "SABNYX_TELEGRAM_TOKEN is not set" in result.output
     assert "serving" not in result.output
+
+
+# -- a token Telegram rejects ---------------------------------------------------------
+
+
+def _telegram_answers(monkeypatch, status: int) -> None:
+    """Every getUpdates gets this HTTP status: a real httpx response at the
+    network boundary, so raise_for_status and the redaction run as live."""
+    import httpx
+
+    def get(url, params=None, timeout=None):
+        return httpx.Response(status, request=httpx.Request("GET", url), json={"ok": False})
+
+    monkeypatch.setattr(telegram.httpx, "get", get)
+
+
+@pytest.mark.parametrize("status", [401, 404])
+@pytest.mark.xfail(
+    strict=True,
+    reason="serve retries forever when Telegram rejects the token (401/404)",
+)
+def test_serve_daemon_stops_when_telegram_rejects_the_token(tmp_vault, monkeypatch, status):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "123:made-up-and-rejected")
+    monkeypatch.setattr(serve, "exit_cleanly_on_sigterm", lambda: None)  # in-process
+    _telegram_answers(monkeypatch, status)
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, [])
+
+    assert not isinstance(result.exception, _StillLooping), "still polling with a rejected token"
+    assert result.exit_code == 2
+    assert f"HTTP {status}" in result.output
+    assert "made-up-and-rejected" not in result.output  # the token stays redacted
