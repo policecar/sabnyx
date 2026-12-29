@@ -37,8 +37,10 @@ def allowlist() -> set[str]:
 
 
 class TokenRejected(RuntimeError):
-    """Telegram refused the bot token: 401 (revoked or wrong) or 404 (not a
-    token). No retry can fix it; serve stops."""
+    """Telegram answered as it is understood to for a bad bot token: 401
+    (taken to mean revoked or wrong) or 404 (taken to mean not a token).
+    serve stops on it, as no retry fixes a bad token. The mapping is an
+    assumption, not observed here; see _TOKEN_REJECTED_STATUS."""
 
 
 # What Telegram is understood to answer for a bad token. Not observed here:
