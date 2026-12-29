@@ -12,6 +12,11 @@
 # HALBOR_REPO (default: sibling `../halbor`); the step is skipped if absent,
 # and warns (without failing) until halbor v0 is available on that checkout.
 #
+# The vault halbor projects is the one `tend` just maintained, as
+# `sabnyx where` names it: SABNYX_DATA_DIR from the environment or the repo's
+# .env, else $REPO/vault. The script never works the path out itself, so the
+# split layout (data dir apart from the code checkout) projects the right one.
+#
 # Crontab line (runs at 06:00 and 18:00 daily):
 #   0 6,18 * * * /path/to/sabnyx/recipes/heartbeat.sh >> /tmp/sabnyx-heartbeat.log 2>&1
 #
@@ -33,7 +38,10 @@ uv run sabnyx tend --yes
 # Downstream only: never let a face failure break self-maintenance.
 if [ -f "$HALBOR_REPO/pyproject.toml" ]; then
   echo "=== project face (halbor) ==="
-  if ( cd "$HALBOR_REPO" && uv run halbor project --vault "$REPO/vault" ); then
+  # Asked from $REPO, where tend ran. Not echoed: the path names the machine.
+  if ! VAULT="$(uv run sabnyx where)" || [ ! -d "$VAULT" ]; then
+    echo "WARN: could not get the vault path from 'sabnyx where'; face not projected (vault unaffected)" >&2
+  elif ( cd "$HALBOR_REPO" && uv run halbor project --vault "$VAULT" ); then
     echo "face projected"
   else
     echo "WARN: halbor projection failed — vault unaffected (face is downstream)" >&2

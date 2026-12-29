@@ -58,10 +58,6 @@ def _run(layout: dict[str, Path], tmp_path: Path) -> subprocess.CompletedProcess
     )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S11: recipes/heartbeat.sh hands halbor $REPO/vault, not the SABNYX_DATA_DIR vault",
-)
 def test_s11_heartbeat_projects_the_vault_tend_ran_on(tmp_path):
     """Split layout (code checkout and data dir apart): the face must be
     projected from the vault that `tend` just maintained, as sabnyx names it."""
@@ -79,3 +75,17 @@ def test_s11_heartbeat_projects_the_vault_tend_ran_on(tmp_path):
         "run sabnyx where",
         f"run halbor project --vault {data / 'vault'}",
     ]
+
+
+@pytest.mark.parametrize("answer", ["", "/no/such/vault"], ids=["where-fails", "not-a-folder"])
+def test_heartbeat_skips_the_face_when_the_vault_path_is_unknown(tmp_path, answer):
+    """Downstream only: no path from sabnyx means no projection, and the
+    heartbeat still succeeds."""
+    layout = _layout(tmp_path, where_answer=answer)
+
+    result = _run(layout, tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    lines = layout["calls"].read_text(encoding="utf-8").splitlines()
+    assert lines == ["run sabnyx tend --yes", "run sabnyx where"]
+    assert "face not projected" in result.stderr

@@ -80,6 +80,7 @@ uv run sabnyx reconcile                   # diff the ledger against atlas/ and o
 uv run sabnyx serve                       # Telegram interface (trusted senders)
 uv run sabnyx serve-http                  # HTTP ingress for the Rabbit R1 (bearer-key allowlist)
 uv run sabnyx verify                      # live LLM connectivity probe
+uv run sabnyx where                       # print the vault path (for scripts)
 ```
 
 The **R1 client** (`sabnyx serve-http`) is a small stdlib HTTP ingress that lets a
