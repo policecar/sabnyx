@@ -429,10 +429,6 @@ class TestDomainsSkipped:
 # -- relative FILE arguments (audit S8) ---------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S8: lint with a relative FILE raises ValueError while printing the failure table",
-)
 def test_s8_lint_relative_path_lists_the_failure(tmp_vault, monkeypatch):
     from sabnyx.commands import lint as lint_mod
 
@@ -450,10 +446,6 @@ def test_s8_lint_relative_path_lists_the_failure(tmp_vault, monkeypatch):
     assert "failed lint" in result.output
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S8: lint with a relative FILE flags a valid observation as outside .observations/",
-)
 def test_s8_lint_relative_path_accepts_a_valid_observation(tmp_vault, monkeypatch):
     from rich.console import Console
 
@@ -476,3 +468,32 @@ def test_s8_lint_relative_path_accepts_a_valid_observation(tmp_vault, monkeypatc
     result = CliRunner().invoke(lint_mod.lint_cmd, [rel])
 
     assert result.exit_code == 0, f"{result.output}\n{result.exception!r}"
+
+
+def test_lint_relative_path_with_dotdot_is_the_same_file(tmp_vault, monkeypatch):
+    bad = _intake_meta(description="too short")
+    fm.write(tmp_vault["INTAKE"] / "bad.md", bad, "body\n")
+    monkeypatch.chdir(tmp_vault["INTAKE"])
+
+    result = _run_lint(["../intake/bad.md"])
+
+    assert result.exit_code == 1, result.output
+    assert "vault/intake/bad.md" in result.output
+
+
+def test_lint_file_outside_the_data_root_is_reported_by_its_path(
+    tmp_vault, monkeypatch, tmp_path_factory
+):
+    """Explicitly passed files are linted wherever they live; one that fails
+    is named in full, not a ValueError from relative_to."""
+    elsewhere = tmp_path_factory.mktemp("elsewhere") / "intake"
+    elsewhere.mkdir()
+    page = elsewhere / "bad.md"
+    fm.write(page, _intake_meta(description="too short"), "body\n")
+    monkeypatch.setenv("COLUMNS", "400")  # the long tmp path on one line
+
+    result = _run_lint([str(page)])
+
+    assert not isinstance(result.exception, ValueError), repr(result.exception)
+    assert result.exit_code == 1
+    assert str(page) in result.output
