@@ -144,7 +144,7 @@ def test_route_status(tmp_vault):
 
     status, body, _ = serve_http.route("GET", "/status", b"", AUTH, TRUSTED)
     assert status == 200
-    assert set(body) == {"intake", "atlas", "observations"}
+    assert set(body) == {"intake", "atlas", "observations", "needs_review"}
     assert all(isinstance(v, int) for v in body.values())
 
 

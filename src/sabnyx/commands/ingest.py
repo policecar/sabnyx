@@ -183,3 +183,5 @@ def ingest_cmd(
         f"\n[green]ingest complete[/green] ({len(written)} file(s)). "
         "next: [bold]sabnyx triage[/bold] when the queue warrants it."
     )
+    if written and (reminder := services.review_reminder()):
+        console.print(reminder)

@@ -261,6 +261,8 @@ you capture / ingest  ──▶  intake/  ──(tend: gates + AI)──▶  atl
 
 1. Stuff comes in (you jot a thought, or `ingest` a URL/file).
 2. The **heartbeat** (`tend`, scheduled by `opsctl`) tidies, promotes, links.
+   Unattended, it promotes only trusted-provenance items; phone, URL and
+   `new` captures wait in intake for your review.
 3. **halbor** projects the safe, durable parts into a public face.
 4. You (or an agent) **ask** questions of either the vault or the face.
 
@@ -275,6 +277,7 @@ you capture / ingest  ──▶  intake/  ──(tend: gates + AI)──▶  atl
 | Add knowledge | `sabnyx new` / `sabnyx ingest <url\|file>` |
 | Ask a question | `sabnyx ask "..."` |
 | Tidy the vault | `sabnyx tend --dry-run`, then `--yes` |
+| Review what tend won't promote (weekly) | `sabnyx tend --retriage --threshold 1`, interactive; see `deployment.md` |
 | See and close open notes | `sabnyx observations list`, then `resolve` / `archive` |
 | Publish the face | `halbor project --vault ../sabnyx/vault --out build/site` |
 | Ask the face | `halbor ask "..."` |

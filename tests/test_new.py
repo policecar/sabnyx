@@ -64,3 +64,30 @@ def test_new_appends_knowledge_log(tmp_vault, new_mod):
     assert any(ln.startswith("# [") and "new | Gate Three" in ln for ln in log.splitlines())
     kinds = [e.kind for e in ledger.replay()]
     assert "intake.created" in kinds
+
+
+def _new_thought(new_mod, title: str):
+    return _invoke(
+        new_mod,
+        "--type",
+        "thought",
+        "--title",
+        title,
+        "--description",
+        "a description that is definitely at least 30 characters long",
+    )
+
+
+def test_new_reminder_goes_to_stderr_and_stdout_stays_the_path(tmp_vault, new_mod, monkeypatch):
+    monkeypatch.delenv("SABNYX_TRUSTED_SOURCES", raising=False)
+    result = _new_thought(new_mod, "Gate Three")
+    assert result.exit_code == 0, result.output
+    assert result.stdout == f"{tmp_vault['INTAKE'] / 'gate-three.md'}\n"
+    assert result.stderr == "1 waiting for review — sabnyx tend --retriage --threshold 1\n"
+
+
+def test_new_prints_no_reminder_when_nothing_waits(tmp_vault, new_mod, monkeypatch):
+    monkeypatch.setenv("SABNYX_TRUSTED_SOURCES", "sabnyx-cli")
+    result = _new_thought(new_mod, "Gate Three")
+    assert result.exit_code == 0, result.output
+    assert result.stderr == ""

@@ -164,7 +164,12 @@
         async function refreshStatus() {
           try {
             var s = await api.status();
-            setStatus("intake " + s.intake + " · atlas " + s.atlas);
+            // Review first: it is the number that asks for action, so on a
+            // narrow screen "atlas" wraps, never it. NBSP keeps each
+            // "label N" pair on one line.
+            var parts = ["intake\u00a0" + s.intake, "atlas\u00a0" + s.atlas];
+            if (s.needs_review) parts.unshift("review\u00a0" + s.needs_review);
+            setStatus(parts.join(" · "));
           } catch (e) {
             setStatus("offline?");
           }

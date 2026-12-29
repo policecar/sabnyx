@@ -9,7 +9,7 @@ import click
 from pydantic import ValidationError
 from rich.console import Console
 
-from .. import fm, ledger, writers
+from .. import fm, ledger, services, writers
 from ..paths import DATA_ROOT, INTAKE, ensure_tree
 from ..schemas import IntakeFrontmatter, ObservationCategory, ProposedObservation
 from ..util import slugify
@@ -125,6 +125,9 @@ def new_cmd(
         "new", title, {"file": str(path.relative_to(DATA_ROOT)), "type": meta["type"]}
     )
     click.echo(str(path))
+    # stderr: stdout stays the bare path, for `$(sabnyx new ...)`.
+    if reminder := services.review_reminder():
+        click.echo(reminder, err=True)
 
 
 def _new_observation(title: str, description: str, category: ObservationCategory) -> None:

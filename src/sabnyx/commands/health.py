@@ -10,7 +10,7 @@ from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
 
-from .. import context, fm, ledger, tend_detectors
+from .. import context, fm, ledger, services, tend_detectors
 from .. import observations as obs
 from ..paths import ATLAS, DATA_ROOT, INTAKE
 from ..util import age_days, extract_wikilinks
@@ -155,6 +155,7 @@ def health_cmd(quick: bool) -> None:
     # Gate 6 COST: intake-to-atlas ratio (raw material piling up unrefined).
     intake_count = len(list(INTAKE.glob("*.md")))
     cost_ratio = intake_count / atlas_count if atlas_count else float(intake_count)
+    needs_review = services.review_count()
 
     # Observations: one parse; malformed files are reported, never counted.
     valid_obs, malformed_obs = obs.load_all()
@@ -171,6 +172,7 @@ def health_cmd(quick: bool) -> None:
 
     table.add_row("files indexed", str(len(idx)))
     table.add_row("intake queue", str(intake_count))
+    table.add_row("needs review (operator)", str(needs_review))
     table.add_row("atlas files", str(atlas_count))
     table.add_row("intake:atlas ratio (Gate 6 cost)", f"{cost_ratio:.2f}")
     table.add_row("pending observations", str(pending_obs))
@@ -187,6 +189,9 @@ def health_cmd(quick: bool) -> None:
     table.add_row("ledger events", str(ledger.count()))
     table.add_row("tend anomalies", str(len(anomalies)))
     console.print(table)
+
+    if needs_review:
+        console.print(f"\n[yellow]needs review:[/yellow] {services.REVIEW_CMD}")
 
     if anomalies:
         print_anomalies(console, anomalies)

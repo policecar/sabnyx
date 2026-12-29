@@ -5,6 +5,7 @@ warning: duplicate slug 'made-up-twin': keeping vault/atlas/concepts/made-up-twi
 ┡━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╇━━━━━━━━┩
 │ files indexed                          │      8 │
 │ intake queue                           │      2 │
+│ needs review (operator)                │      0 │
 │ atlas files                            │      7 │
 │ intake:atlas ratio (Gate 6 cost)       │   0.29 │
 │ pending observations                   │      1 │

@@ -92,7 +92,7 @@ path *is* the action, no LLM routing:
 ```
 POST /ingest  {text}  → capture into intake/   → {text, filed:[...]}
 POST /ask     {text}  → grounded vault answer   → {text, cited:[...]}
-GET  /status          → vault pulse             → {intake, atlas, observations}
+GET  /status          → vault pulse             → {intake, atlas, observations, needs_review}
 ```
 
 Like `serve`, auth is a bearer-key allowlist and it refuses to run open (empty
@@ -116,6 +116,9 @@ One schedulable command that runs the whole self-maintenance cycle:
    remotely-fetched (`ingest --url` → `sabnyx-ingest-web`) and third-party
    (`sabnyx-telegram`, `sabnyx-r1`) content is **not** auto-promotable, so
    prompt-injected content can't slip into atlas unattended.
+   Untrusted items stay in intake after one triage until you approve them:
+   `sabnyx tend --retriage --threshold 1` (interactive) or `sabnyx promote`.
+   `/status`, `health` and each capture reply show how many wait.
 2. **LLM triage** — for everything that didn't auto-promote, *only* once
    `≥ --threshold` (default 5) items are pending: one batched call proposes
    promote / keep / discard. Human-gated unless `--yes`. Discard never deletes.

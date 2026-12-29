@@ -11,7 +11,8 @@ bearer-key allowlist, and like serve we refuse to run open (empty allowlist).
 Routes are explicit — the path IS the action, no LLM routing needed:
     POST /ingest  {text}  -> capture text into intake/ -> {text, filed:[...]}
     POST /ask     {text}  -> grounded answer            -> {text, cited:[...]}
-    GET  /status          -> vault pulse                -> {intake, atlas, observations}
+    GET  /status          -> vault pulse                -> {intake, atlas, observations,
+                                                            needs_review}
 
 `route()` is a pure dispatcher (auth -> route -> act -> JSON) with no sockets,
 so the HTTP handler and the tests both call it. Every request maps to a
