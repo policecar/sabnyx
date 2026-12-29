@@ -41,7 +41,7 @@ def _lintable(path: Path) -> bool:
 
 def _shown(path: Path) -> str:
     """DATA_ROOT-relative when under it; a file passed from elsewhere, which
-    lint also checks, as given."""
+    lint also checks, by its absolute path."""
     return str(path.relative_to(DATA_ROOT)) if path.is_relative_to(DATA_ROOT) else str(path)
 
 
