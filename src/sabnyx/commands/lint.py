@@ -227,8 +227,8 @@ def lint_cmd(files: tuple[Path, ...], staged: bool) -> None:
         except ValueError:
             # No schema tier applies (domains/ carries its own per-topic
             # schema, SPEC §1) — skip with a note, like sources/ (ADR-0005).
-            # Only classification may skip: load() raises other ValueErrors
-            # (UnicodeDecodeError is one), and those are failures.
+            # Only classification may skip: other ValueErrors are failures
+            # (a staged blob that is not UTF-8 raises UnicodeDecodeError below).
             skipped += 1
             continue
         try:

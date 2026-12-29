@@ -121,12 +121,19 @@ def _classify_parts(parts: tuple[str, ...], label: PurePath) -> FileKind:
 def load(path: Path) -> tuple[dict, str, FileKind]:
     """Load and validate a file. Returns (frontmatter_dict, body, kind).
 
-    Raises FrontmatterError on schema violations or malformed YAML, and
-    ValueError (from classify) for files no schema tier covers.
+    Raises FrontmatterError on schema violations, malformed YAML or bytes
+    that are not UTF-8, and ValueError (from classify) for files no schema
+    tier covers. A file that cannot be opened or read raises OSError.
     """
     kind = classify(path)
     try:
         post = frontmatter.load(str(path), handler=_SAFE_YAML)
+    except UnicodeDecodeError as e:
+        # A page saved in another encoding is a per-file problem like
+        # malformed YAML; a raw decode error aborted health and tend.
+        raise FrontmatterError(
+            path, kind, [f"not valid UTF-8: {e.reason} at byte {e.start}"]
+        ) from e
     except yaml.YAMLError as e:
         # Malformed YAML (unclosed bracket, a tab in the block, ...) must be
         # the same recoverable error as a schema violation, not a raw parser
