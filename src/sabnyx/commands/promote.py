@@ -11,7 +11,7 @@ from rich.console import Console
 
 from .. import fm
 from ..paths import DATA_ROOT, INTAKE, ensure_tree
-from ..services import promote_file
+from ..services import atlas_page_for, promote_file
 
 
 @click.command("promote")
@@ -60,13 +60,11 @@ def promote_cmd(source: Path, atlas_type: str, last_verified: str | None) -> Non
         console.print(f"[red]expected intake file, got {kind}[/red]")
         sys.exit(1)
 
-    from ..paths import ATLAS_TYPE_DIRS
-
-    dest_dir = ATLAS_TYPE_DIRS[atlas_type]
-    dest = dest_dir / source.name
-    if dest.exists():
+    # One page per slug across the atlas, whatever its type folder.
+    existing = atlas_page_for(source.stem)
+    if existing is not None:
         console.print(
-            f"[yellow]target exists: {dest.relative_to(DATA_ROOT)}[/yellow]\n"
+            f"[yellow]target exists: {existing.relative_to(DATA_ROOT)}[/yellow]\n"
             f"Consider reweaving into the existing file instead of promoting."
         )
         sys.exit(1)
