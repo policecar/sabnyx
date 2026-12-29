@@ -602,3 +602,74 @@ def test_a_failing_count_never_breaks_the_capture_reply(tmp_vault, monkeypatch):
 
     assert "filed 1" in sent[0][1]
     assert "waiting for review" not in sent[0][1]
+
+
+# -- errors serve cannot recover from (audit S12) -----------------------------------
+
+
+class _StillLooping(BaseException):
+    """Raised by the stubbed sleep on the third retry: the loop did not end."""
+
+
+def _fail_after_three_sleeps(monkeypatch) -> None:
+    from sabnyx.commands import serve
+
+    naps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        naps.append(seconds)
+        if len(naps) >= 3:
+            raise _StillLooping
+
+    monkeypatch.setattr(serve.time, "sleep", sleep)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S12: serve --once never exits while the poll fails (continue skips the once check)",
+)
+def test_s12_serve_once_exits_when_the_poll_fails(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    # Made up, and never sent: get_updates is stubbed. Without a token serve
+    # stops at startup and this test would never reach the poll loop.
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")
+
+    def down(offset, timeout=30):
+        raise RuntimeError("telegram getUpdates failed: ConnectError")
+
+    monkeypatch.setattr(telegram, "get_updates", down)
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, ["--once"])
+
+    assert not isinstance(result.exception, _StillLooping), "still polling after 3 failed polls"
+    assert result.exit_code == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S12: a missing SABNYX_TELEGRAM_TOKEN is reported as 'getUpdates failed: ValueError'",
+)
+def test_s12_missing_token_is_named(monkeypatch):
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    with pytest.raises(Exception, match="SABNYX_TELEGRAM_TOKEN"):
+        telegram.get_updates(None)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S12: serve with no token retries forever instead of exiting at startup",
+)
+def test_s12_serve_without_a_token_exits(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, ["--once"])
+
+    assert not isinstance(result.exception, _StillLooping), result.output
+    assert result.exit_code != 0
