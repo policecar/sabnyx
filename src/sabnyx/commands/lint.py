@@ -31,10 +31,13 @@ def _lintable(path: Path) -> bool:
     Excludes operational `_review` files and raw `sources/` (no schema applies).
     Vault-membership scoping is applied separately by `--staged` (git reports
     repo-wide changes); explicitly-passed files are linted wherever they live.
+    `_review` is matched below the vault for a file in it (a parent folder may
+    carry the name), and in the whole path for a file from elsewhere.
     """
+    below = path.relative_to(VAULT) if path.is_relative_to(VAULT) else path
     return (
         path.suffix == ".md"
-        and "_review" not in path.parts
+        and "_review" not in below.parts
         and SOURCES not in path.resolve().parents
     )
 

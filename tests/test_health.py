@@ -327,3 +327,37 @@ def test_needs_review_row_always_hint_only_when_nonempty(tmp_vault, monkeypatch)
     out = CliRunner().invoke(health_mod.health_cmd, ["--quick"], catch_exceptions=False).output
     assert re.search(r"needs review \(operator\)\s*│\s*1 │", out)
     assert hint in out
+
+
+class TestDataRootUnderAFolderNamedAtlas:
+    """health's orphan pass counts atlas pages only, judged below the vault:
+    a parent folder named `atlas` must not make intake files atlas pages."""
+
+    @pytest.fixture
+    def tmp_path(self, tmp_path_factory):
+        root = tmp_path_factory.mktemp("parent") / "atlas" / "data"
+        root.mkdir(parents=True)
+        return root
+
+    def test_intake_files_are_not_atlas_orphans(self, tmp_vault):
+        from sabnyx.commands import health as health_mod
+
+        _atlas(tmp_vault["ATLAS_CONCEPTS"], "island")  # no links: an orphan
+        fm.write(
+            tmp_vault["INTAKE"] / "loose-note.md",
+            {
+                "type": "note",
+                "description": "an intake note with no links, which is expected there",
+                "source": "manual",
+                "status": "draft",
+                "created": datetime.now(UTC).isoformat(),
+                "source_agent": "manual",
+            },
+            "# loose note\n\nbody\n",
+        )
+
+        result = CliRunner().invoke(health_mod.health_cmd, [], catch_exceptions=False)
+
+        assert result.exit_code == 0, result.output
+        audit = [e for e in ledger.replay() if e.kind == "health.audited"][-1]
+        assert audit.payload["orphans"] == 1

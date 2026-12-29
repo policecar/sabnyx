@@ -424,3 +424,26 @@ class TestDomainsSkipped:
         assert result.exit_code == 1, result.output
         assert "skipped" not in result.output
         assert "parse error" in result.output
+
+
+class TestDataRootUnderAFolderNamedReview:
+    """`_review` is skipped below the vault only: a data dir under a folder
+    with that name still has its pages linted when passed by name."""
+
+    @pytest.fixture
+    def tmp_path(self, tmp_path_factory):
+        root = tmp_path_factory.mktemp("parent") / "_review" / "data"
+        root.mkdir(parents=True)
+        return root
+
+    def test_a_named_file_is_linted(self, tmp_vault):
+        bad = tmp_vault["INTAKE"] / "bad.md"
+        fm.write(bad, _intake_meta(description="too short"), "body\n")
+        report = tmp_vault["VAULT"] / "_review" / "r.md"
+        report.parent.mkdir(exist_ok=True)
+        report.write_text("not a page\n", encoding="utf-8")
+
+        result = _run_lint([str(bad), str(report)])
+
+        assert result.exit_code == 1, result.output
+        assert "1 file(s) failed lint" in result.output

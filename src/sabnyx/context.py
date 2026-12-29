@@ -155,7 +155,7 @@ def description_index(dir_: Path, label: str) -> str:
     """Slug + description listing of a vault directory — the cheap index."""
     lines: list[str] = []
     for p in sorted(dir_.rglob("*.md")):
-        if ".observations" in p.parts:
+        if ".observations" in p.relative_to(dir_).parts:
             continue
         try:
             meta, _body, _kind = fm.load(p)

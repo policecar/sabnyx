@@ -246,3 +246,24 @@ def test_vector_exclude_is_honored(atlas, monkeypatch):
     )
     assert "### vector-search" not in out
     assert "### markdown-surfaces" in out
+
+
+class TestDataRootUnderAFolderNamedObservations:
+    @pytest.fixture
+    def tmp_path(self, tmp_path_factory):
+        root = tmp_path_factory.mktemp("parent") / ".observations" / "data"
+        root.mkdir(parents=True)
+        return root
+
+    def test_description_index_skips_observations_below_the_folder_only(self, tmp_vault):
+        """The parent's name does not count; an .observations/ inside does."""
+        d = tmp_vault["ATLAS_CONCEPTS"]
+        _atlas_file(d, "kept", description="a page whose description is long enough", body="b")
+        (d / ".observations").mkdir()
+        (d / ".observations" / "obs.md").write_text(
+            "---\ntype: observation\n---\n", encoding="utf-8"
+        )
+
+        out = context.description_index(tmp_vault["ATLAS"], "Atlas")
+
+        assert out == "## Atlas\n- kept: a page whose description is long enough"

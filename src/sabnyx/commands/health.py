@@ -109,7 +109,7 @@ def health_cmd(quick: bool) -> None:
             # Atlas files only: intake orphans are expected and uninteresting
             # until promotion. jibot: orphan = no links in either direction;
             # dead-end = receives links but links nowhere.
-            if "atlas" not in p.parts:
+            if ATLAS not in p.parents:  # not "atlas" anywhere: a parent may be named so
                 continue
             incoming = slug in linked_slugs
             outgoing = slug in has_outgoing
