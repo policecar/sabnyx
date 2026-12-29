@@ -227,6 +227,19 @@ def review_queue() -> list[ReviewItem]:
 # -- promote (reusable service) -------------------------------------------------
 
 
+def atlas_page_for(slug: str) -> Path | None:
+    """The atlas page named `slug`, case ignored, in any type folder.
+
+    The slug index (context.slug_index) keys pages by lowercased stem
+    across the whole atlas, so two pages with one name are one page to
+    every consumer and the second is shadowed.
+    """
+    from .paths import ATLAS
+
+    key = slug.lower()
+    return next((p for p in sorted(ATLAS.rglob("*.md")) if p.stem.lower() == key), None)
+
+
 def promote_file(
     source: Path,
     atlas_type: str,
@@ -244,8 +257,9 @@ def promote_file(
     source, appends the knowledge log, and emits ledger events.
 
     Returns the destination Path.
-    Raises RuntimeError when the destination already exists (never
-    overwrites the atlas tier) or on validation failure (the file this
+    Raises RuntimeError when an atlas page already has the slug, in any
+    type folder (never overwrites or shadows the atlas tier), or on
+    validation failure (the file this
     call wrote — and only that file — is rolled back). The same rollback
     runs when the atlas.promoted append fails before writing (ADR 0008);
     from that append on, nothing is rolled back and the intake source is
@@ -258,12 +272,17 @@ def promote_file(
 
     dest_dir = ATLAS_TYPE_DIRS[atlas_type]
     dest = dest_dir / source.name
-    # Refuse to overwrite: a duplicate slug reaching this point (e.g. an
+    # Refuse a taken slug: a duplicate reaching this point (e.g. an
     # LLM-triaged gate-5 deferral) must never replace a durable atlas file,
-    # and the rollback below may only unlink what THIS call created.
-    if dest.exists():
+    # nor add a second page under the same name in another type folder, and
+    # the rollback below may only unlink what THIS call created.
+    existing = atlas_page_for(source.stem)
+    if existing is not None:
+        rel = existing.relative_to(DATA_ROOT)
+        if existing == dest:
+            raise RuntimeError(f"destination already exists: {rel} — refusing to overwrite")
         raise RuntimeError(
-            f"destination already exists: {dest.relative_to(DATA_ROOT)} — refusing to overwrite"
+            f"slug {source.stem!r} is taken by {rel} — refusing to create a second page with it"
         )
     today = date_cls.today().isoformat()
 
