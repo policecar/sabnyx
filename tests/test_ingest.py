@@ -355,6 +355,34 @@ def test_ingest_extraction_failure_retains_and_reuses_capture(tmp_vault, monkeyp
     assert written
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="chat ingest cuts a source over MAX_SOURCE_CHARS without telling the sender",
+)
+def test_chat_ingest_says_when_it_truncates(tmp_vault, monkeypatch):
+    """Telegram and the R1 reply with ingest_text's summary: the sender must
+    learn that part of the source was not read, as the CLI operator does."""
+    from rich.console import Console
+
+    from sabnyx import services
+
+    monkeypatch.setattr(sources, "MAX_SOURCE_CHARS", 50)
+    monkeypatch.setattr(services.llm, "parse_structured", lambda **kw: CANNED)
+
+    summary, written = services.ingest_text(
+        text="word " * 100,
+        title="Long Message",
+        source_kind="manual",
+        source_url=None,
+        console=Console(quiet=True),
+    )
+
+    assert written
+    stored = (tmp_vault["SOURCES"] / "long-message.md").read_text(encoding="utf-8")
+    assert len(stored) == 50  # the cut happened
+    assert "source cut to 50 of 500 characters" in summary, summary
+
+
 def test_ingest_cli_extraction_failure_retains_capture(tmp_vault, monkeypatch):
     from sabnyx.commands import ingest as ingest_mod
 
