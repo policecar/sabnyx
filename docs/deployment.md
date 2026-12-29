@@ -140,6 +140,9 @@ EnvironmentFile=%h/sabnyx/.env
 ExecStart=%h/.local/bin/uv run sabnyx serve
 Restart=always
 RestartSec=5
+# Exit 2 is a configuration error (no token, a token Telegram rejects, an
+# empty SABNYX_TELEGRAM_ALLOW): restarting cannot fix it, so stay stopped.
+RestartPreventExitStatus=2
 # hardening — namespace-free set (works even where unprivileged user namespaces
 # are disabled, the Debian default). Seccomp/cgroup based; needs no mount ns.
 NoNewPrivileges=yes
