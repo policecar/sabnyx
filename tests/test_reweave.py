@@ -313,10 +313,6 @@ def test_reweave_skips_a_link_target_whose_yaml_error_quotes_markup(tmp_vault, m
     assert [e.subject for e in ledger.replay() if e.kind == "reweave.completed"] == [rel]
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a link target that is not UTF-8 raises UnicodeDecodeError out of tend's reweave pass",
-)
 def test_tend_skips_a_link_target_that_is_not_utf8(tmp_vault, monkeypatch):
     """The model may propose a link into any page in the index, and a page
     saved in another encoding stays in it: skip that page, as one with bad
@@ -345,6 +341,7 @@ def test_tend_skips_a_link_target_that_is_not_utf8(tmp_vault, monkeypatch):
     assert not isinstance(result.exception, UnicodeDecodeError), repr(result.exception)
     assert result.exit_code == 0, result.output
     assert latin1.read_bytes() == original  # untouched
+    assert "skip (not UTF-8) beta" in result.output
     assert [e.subject for e in ledger.replay() if e.kind == "reweave.completed"] == [rel]
 
 

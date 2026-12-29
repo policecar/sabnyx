@@ -162,8 +162,14 @@ def _apply_links(
         if path is None:
             console.print(f"  [yellow]drop[/yellow] unknown file slug: {escape(add.file)}")
             continue
-        # bytes → str without universal-newline translation (CRLF survives)
-        raw = path.read_bytes().decode("utf-8")
+        try:
+            # bytes → str without universal-newline translation (CRLF survives)
+            raw = path.read_bytes().decode("utf-8")
+        except UnicodeDecodeError:
+            # A page saved in another encoding: skip it like bad frontmatter;
+            # raising here ended tend after the paid call.
+            console.print(f"  [red]skip (not UTF-8)[/red] {escape(add.file)}")
+            continue
         try:
             meta, body = fm.load_text(raw, fm.classify(path), path=path)
         except fm.FrontmatterError as e:
