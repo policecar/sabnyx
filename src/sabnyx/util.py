@@ -99,14 +99,18 @@ def file_hash(path: Path) -> str:
 
 def walk_vault_md(root: Path) -> list[Path]:
     """Yield all .md files under root, skipping .git, _review/ (operational),
-    and sources/ (raw immutable artifacts; no frontmatter schema applies)."""
+    and sources/ (raw immutable artifacts; no frontmatter schema applies).
+
+    The names are matched below root only: a data dir that sits under a
+    folder named `.gitrepos` or `_review` is still walked."""
     from .paths import SOURCES
 
     results: list[Path] = []
     for p in root.rglob("*.md"):
-        if any(part.startswith(".git") for part in p.parts):
+        parts = p.relative_to(root).parts
+        if any(part.startswith(".git") for part in parts):
             continue
-        if "_review" in p.parts:
+        if "_review" in parts:
             continue
         if SOURCES in p.parents:
             continue

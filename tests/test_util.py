@@ -145,3 +145,24 @@ def test_age_days_reads_the_ledger_clock(monkeypatch):
     monkeypatch.setattr(ledger, "now", lambda: datetime(2030, 1, 11, tzinfo=UTC))
     assert util.age_days(date(2030, 1, 1)) == 10
     assert util.age_days("2030-01-10T00:00:00Z") == 1
+
+
+# -- walk_vault_md under a parent folder whose name it skips (audit S13) ------------
+
+
+def test_s13_vault_under_a_dot_git_prefixed_folder_is_still_walked(tmp_path):
+    vault = tmp_path / ".gitrepos" / "data" / "vault"
+    (vault / "intake").mkdir(parents=True)
+    page = vault / "intake" / "x.md"
+    page.write_text("---\ntype: note\n---\n", encoding="utf-8")
+
+    assert util.walk_vault_md(vault) == [page]
+
+
+def test_walk_vault_md_still_skips_git_and_review_below_the_root(tmp_path):
+    vault = tmp_path / "_review" / "vault"  # the parent's name does not count
+    for rel in ("intake/x.md", "_review/report.md", ".git/notes.md", ".github/y.md"):
+        (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+        (vault / rel).write_text("---\ntype: note\n---\n", encoding="utf-8")
+
+    assert util.walk_vault_md(vault) == [vault / "intake" / "x.md"]
