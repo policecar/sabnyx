@@ -33,11 +33,24 @@ def _atlas(dir_: Path, slug: str) -> Path:
     return p
 
 
+def test_load_raises_frontmatter_error_for_non_utf8(tmp_vault):
+    page = tmp_vault["ATLAS_CONCEPTS"] / "latin1.md"
+    page.write_bytes(LATIN1_PAGE)
+
+    with pytest.raises(fm.FrontmatterError) as info:
+        fm.load(page)
+
+    assert info.value.path == page
+    assert info.value.kind == "atlas"
+    assert info.value.errors == ["not valid UTF-8: invalid continuation byte at byte 34"]
+
+
+def test_load_lets_a_missing_file_raise_oserror(tmp_vault):
+    with pytest.raises(FileNotFoundError):
+        fm.load(tmp_vault["ATLAS_CONCEPTS"] / "absent.md")
+
+
 @pytest.mark.parametrize("command", ["health", "triage", "entities-list", "tend-reweave"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S3: a page that is not valid UTF-8 raises UnicodeDecodeError out of the command",
-)
 def test_s3_non_utf8_page_is_reported_not_a_crash(tmp_vault, monkeypatch, command):
     """A page saved as Latin-1 is a per-file problem: the command must report
     or skip it and finish, as it does for malformed YAML."""

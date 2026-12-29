@@ -423,4 +423,4 @@ class TestDomainsSkipped:
         result = _run_lint([])
         assert result.exit_code == 1, result.output
         assert "skipped" not in result.output
-        assert "parse error" in result.output
+        assert "not valid UTF-8" in result.output
