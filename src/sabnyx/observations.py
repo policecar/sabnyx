@@ -59,12 +59,9 @@ def load_all() -> tuple[list[Observation], list[tuple[Path, str]]]:
         try:
             meta, _body, _kind = fm.load(p)
         except fm.FrontmatterError as e:
+            # Bad YAML, a schema violation or bytes that are not UTF-8 (fm.load
+            # maps all three). Anything else (permissions, I/O) propagates.
             malformed.append((p, "; ".join(e.errors)))
-            continue
-        except UnicodeDecodeError as e:
-            # Not UTF-8: as malformed as bad YAML, and must not crash a
-            # status poll. Anything else (permissions, I/O) propagates.
-            malformed.append((p, f"not UTF-8: {e}"))
             continue
         valid.append(
             Observation(

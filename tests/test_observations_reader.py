@@ -177,6 +177,19 @@ def test_unparseable_yaml_is_malformed_not_raised(tmp_vault):
     assert "malformed YAML" in malformed[0][1]
 
 
+def test_non_utf8_observation_is_malformed_not_raised(tmp_vault):
+    from sabnyx import observations as obs
+
+    paths.OBSERVATIONS.mkdir(parents=True, exist_ok=True)
+    (paths.OBSERVATIONS / "2026-06-12-gap-latin1.md").write_bytes(
+        "---\ntype: observation\ntitle: caf\xe9\n---\n".encode("latin-1")
+    )
+    valid, malformed = obs.load_all()
+    assert valid == []
+    assert len(malformed) == 1
+    assert "not valid UTF-8" in malformed[0][1]
+
+
 def test_impossible_date_is_malformed_not_raised(tmp_vault):
     """`observed: 2026-04-31` once raised a raw ValueError out of load_all,
     which killed tend's gap closure, `observations list` and /status."""
