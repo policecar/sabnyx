@@ -36,6 +36,16 @@ def allowlist() -> set[str]:
     return {s.strip() for s in raw.split(",") if s.strip()}
 
 
+class TokenRejected(RuntimeError):
+    """Telegram refused the bot token: 401 (revoked or wrong) or 404 (not a
+    token). No retry can fix it; serve stops."""
+
+
+# What Telegram is understood to answer for a bad token. Not observed here:
+# the tests stub the network.
+_TOKEN_REJECTED_STATUS = frozenset({401, 404})
+
+
 def _redacted(e: Exception, method: str) -> RuntimeError:
     """Rebuild an httpx (or JSON-decode) error without the request URL — the
     URL embeds the bot token, and serve.py prints/ledgers these exceptions on
@@ -43,6 +53,11 @@ def _redacted(e: Exception, method: str) -> RuntimeError:
     method."""
     status = e.response.status_code if isinstance(e, httpx.HTTPStatusError) else None
     detail = f"HTTP {status}" if status is not None else type(e).__name__
+    if status in _TOKEN_REJECTED_STATUS:
+        return TokenRejected(
+            f"telegram {method} failed: {detail}; the bot token was rejected, "
+            "check SABNYX_TELEGRAM_TOKEN"
+        )
     return RuntimeError(f"telegram {method} failed: {detail}")
 
 

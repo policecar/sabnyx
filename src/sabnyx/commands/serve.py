@@ -319,6 +319,10 @@ def serve_cmd(once: bool, timeout: int) -> None:
     while True:
         try:
             updates = telegram.get_updates(offset, timeout=timeout)
+        except telegram.TokenRejected as e:
+            # Like a missing token (exit 2 above): no retry fixes it.
+            console.print(f"[red]{escape(str(e))}[/red]")
+            raise SystemExit(2) from e
         except Exception as e:  # noqa: BLE001 — transient network; back off and retry
             if once:  # one pass, no retry: a cron run must end and say why
                 console.print(f"[red]poll error:[/red] {escape(str(e))}")

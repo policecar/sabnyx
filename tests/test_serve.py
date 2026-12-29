@@ -699,10 +699,6 @@ def _telegram_answers(monkeypatch, status: int) -> None:
 
 
 @pytest.mark.parametrize("status", [401, 404])
-@pytest.mark.xfail(
-    strict=True,
-    reason="serve retries forever when Telegram rejects the token (401/404)",
-)
 def test_serve_daemon_stops_when_telegram_rejects_the_token(tmp_vault, monkeypatch, status):
     from sabnyx.commands import serve
 
@@ -718,3 +714,33 @@ def test_serve_daemon_stops_when_telegram_rejects_the_token(tmp_vault, monkeypat
     assert result.exit_code == 2
     assert f"HTTP {status}" in result.output
     assert "made-up-and-rejected" not in result.output  # the token stays redacted
+
+
+@pytest.mark.parametrize("status", [409, 502])
+def test_serve_daemon_keeps_retrying_other_http_errors(tmp_vault, monkeypatch, status):
+    """409 (another poller holds the token) and a 5xx can clear by
+    themselves: the daemon backs off and retries, as before."""
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "123:made-up")
+    monkeypatch.setattr(serve, "exit_cleanly_on_sigterm", lambda: None)
+    _telegram_answers(monkeypatch, status)
+    _fail_after_three_sleeps(monkeypatch)
+
+    with pytest.raises(_StillLooping):
+        CliRunner().invoke(serve.serve_cmd, [])
+
+
+def test_serve_once_with_a_rejected_token_exits_2(tmp_vault, monkeypatch):
+    """A configuration error, like a missing token: 2, not --once's 1."""
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "123:made-up")
+    _telegram_answers(monkeypatch, 401)
+
+    result = CliRunner().invoke(serve.serve_cmd, ["--once"])
+
+    assert result.exit_code == 2
+    assert "the bot token was rejected" in result.output
