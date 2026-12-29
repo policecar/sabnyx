@@ -468,6 +468,7 @@ def test_serve_once_drains(tmp_vault, monkeypatch):
     from sabnyx.commands import serve
 
     monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "555")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")  # never sent: get_updates is stubbed
     _fake_llm(monkeypatch)
     monkeypatch.setattr(telegram, "get_updates", lambda offset, timeout=30: [_update(1, "/status")])
     sent: list[tuple] = []
@@ -483,6 +484,7 @@ def _serve_once_with_polls(monkeypatch, polls):
     from sabnyx.commands import serve
 
     monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "555")
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")  # never sent: get_updates is stubbed
     _fake_llm(monkeypatch)
     calls: list[tuple] = []
 
@@ -602,3 +604,81 @@ def test_a_failing_count_never_breaks_the_capture_reply(tmp_vault, monkeypatch):
 
     assert "filed 1" in sent[0][1]
     assert "waiting for review" not in sent[0][1]
+
+
+# -- errors serve cannot recover from (audit S12) -----------------------------------
+
+
+class _StillLooping(BaseException):
+    """Raised by the stubbed sleep on the third retry: the loop did not end."""
+
+
+def _fail_after_three_sleeps(monkeypatch) -> None:
+    from sabnyx.commands import serve
+
+    naps: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        naps.append(seconds)
+        if len(naps) >= 3:
+            raise _StillLooping
+
+    monkeypatch.setattr(serve.time, "sleep", sleep)
+
+
+def test_s12_serve_once_exits_when_the_poll_fails(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    # Made up, and never sent: get_updates is stubbed. Without a token serve
+    # stops at startup and this test would never reach the poll loop.
+    monkeypatch.setenv("SABNYX_TELEGRAM_TOKEN", "made-up")
+
+    def down(offset, timeout=30):
+        raise RuntimeError("telegram getUpdates failed: ConnectError")
+
+    monkeypatch.setattr(telegram, "get_updates", down)
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, ["--once"])
+
+    assert not isinstance(result.exception, _StillLooping), "still polling after 3 failed polls"
+    assert result.exit_code == 1
+
+
+def test_s12_missing_token_is_named(monkeypatch):
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    with pytest.raises(Exception, match="SABNYX_TELEGRAM_TOKEN"):
+        telegram.get_updates(None)
+
+
+def test_s12_serve_without_a_token_exits(tmp_vault, monkeypatch):
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, ["--once"])
+
+    assert not isinstance(result.exception, _StillLooping), result.output
+    assert result.exit_code != 0
+
+
+def test_serve_daemon_without_a_token_stops_before_serving(tmp_vault, monkeypatch):
+    """The daemon path (no --once), which the systemd unit runs: a missing
+    token ends serve at startup with exit 2. With --once a failed poll also
+    exits, so only this test fails if the startup check goes."""
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    monkeypatch.setattr(serve, "exit_cleanly_on_sigterm", lambda: None)  # in-process
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, [])
+
+    assert not isinstance(result.exception, _StillLooping), "the daemon kept polling"
+    assert result.exit_code == 2
+    assert "SABNYX_TELEGRAM_TOKEN is not set" in result.output
+    assert "serving" not in result.output

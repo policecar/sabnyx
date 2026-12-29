@@ -51,9 +51,12 @@ def get_updates(offset: int | None, timeout: int = 30) -> list[dict]:
     params: dict = {"timeout": timeout}
     if offset is not None:
         params["offset"] = offset
+    # Outside the try: a missing token is a ValueError naming the variable,
+    # not one more redacted "getUpdates failed: ValueError".
+    tok = token()
     try:
         # http timeout must outlast the long-poll window
-        resp = httpx.get(f"{API}/bot{token()}/getUpdates", params=params, timeout=timeout + 10)
+        resp = httpx.get(f"{API}/bot{tok}/getUpdates", params=params, timeout=timeout + 10)
         resp.raise_for_status()
         # resp.json() stays inside the guard: a non-JSON 200 (proxy error page)
         # raises ValueError, which must also be redacted, not leaked raw.

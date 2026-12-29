@@ -39,12 +39,24 @@ def test_sigterm_stops_the_daemon_with_exit_code_0(tmp_path, command, ready):
         "HOME": str(tmp_path),
         "PYTHONUNBUFFERED": "1",
         "SABNYX_DATA_DIR": str(tmp_path / "data"),
-        "SABNYX_TELEGRAM_ALLOW": "1",  # no token: serve polls, fails, retries
+        "SABNYX_TELEGRAM_ALLOW": "1",
+        # serve stops at startup without a token. This one is made up and
+        # never sent: the script below replaces get_updates with a poll that
+        # fails, so serve retries until the signal, with no network call.
+        "SABNYX_TELEGRAM_TOKEN": "made-up",
         "SABNYX_R1_KEYS": "test-key",
     }
     (tmp_path / "data").mkdir()
+    script = (
+        "from sabnyx.adapters import telegram\n"
+        "def down(offset, timeout=30):\n"
+        "    raise RuntimeError('telegram getUpdates failed: stubbed')\n"
+        "telegram.get_updates = down\n"
+        "from sabnyx.cli import main\n"
+        "main()\n"
+    )
     proc = subprocess.Popen(
-        [sys.executable, "-c", "from sabnyx.cli import main; main()", *args],
+        [sys.executable, "-c", script, *args],
         env=env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
