@@ -663,3 +663,22 @@ def test_s12_serve_without_a_token_exits(tmp_vault, monkeypatch):
 
     assert not isinstance(result.exception, _StillLooping), result.output
     assert result.exit_code != 0
+
+
+def test_serve_daemon_without_a_token_stops_before_serving(tmp_vault, monkeypatch):
+    """The daemon path (no --once), which the systemd unit runs: a missing
+    token ends serve at startup with exit 2. With --once a failed poll also
+    exits, so only this test fails if the startup check goes."""
+    from sabnyx.commands import serve
+
+    monkeypatch.setenv("SABNYX_TELEGRAM_ALLOW", "1")
+    monkeypatch.delenv("SABNYX_TELEGRAM_TOKEN", raising=False)
+    monkeypatch.setattr(serve, "exit_cleanly_on_sigterm", lambda: None)  # in-process
+    _fail_after_three_sleeps(monkeypatch)
+
+    result = CliRunner().invoke(serve.serve_cmd, [])
+
+    assert not isinstance(result.exception, _StillLooping), "the daemon kept polling"
+    assert result.exit_code == 2
+    assert "SABNYX_TELEGRAM_TOKEN is not set" in result.output
+    assert "serving" not in result.output
