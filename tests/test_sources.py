@@ -178,3 +178,76 @@ def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
     assert _PNG not in text
     assert text.startswith("<p>words</p>")
     assert text.endswith("<p>more words</p>")
+
+
+# -- binary responses and read failures (audit S4) -------------------------------
+
+PDF_BYTES = (
+    b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Length 9 >>\nstream\n\x00\x01\x9c\xff\xfe\x00\x8a\n"
+)
+
+
+class _HttpResp:
+    """Stands in for the urllib response at the network boundary."""
+
+    def __init__(self, body: bytes, content_type: str, exc: Exception | None = None) -> None:
+        import email.message
+
+        self.headers = email.message.Message()
+        self.headers["Content-Type"] = content_type
+        self._body, self._exc = body, exc
+
+    def read(self, n: int = -1) -> bytes:
+        if self._exc is not None:
+            raise self._exc
+        return self._body[:n]
+
+    def __enter__(self) -> _HttpResp:
+        return self
+
+    def __exit__(self, *a: object) -> None:
+        return None
+
+
+def _stub_fetch(monkeypatch, resp: _HttpResp) -> None:
+    class _Opener:
+        def open(self, req, timeout=None):
+            return resp
+
+    monkeypatch.setattr(sources, "_guard_url", lambda url: None)
+    monkeypatch.setattr(sources.urllib.request, "build_opener", lambda *h: _Opener())
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S4: fetch_url decodes application/pdf as text instead of refusing it",
+)
+def test_s4_fetch_url_refuses_a_pdf_response(monkeypatch):
+    _stub_fetch(monkeypatch, _HttpResp(PDF_BYTES, "application/pdf"))
+    with pytest.raises(RuntimeError, match="could not fetch"):
+        sources.fetch_url("https://arxiv.org/pdf/0000.00000")
+
+
+def _incomplete_read() -> Exception:
+    import http.client
+
+    return http.client.IncompleteRead(b"partial")
+
+
+@pytest.mark.parametrize(
+    ("resp", "label"),
+    [
+        (_HttpResp(b"", "text/html", exc=_incomplete_read()), "IncompleteRead"),
+        (_HttpResp(b"", "text/html", exc=ConnectionResetError("reset")), "ConnectionResetError"),
+        (_HttpResp(b"hello", "text/html; charset=x-no-such-charset"), "unknown charset"),
+    ],
+    ids=["incomplete-read", "connection-reset", "unknown-charset"],
+)
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S4: fetch_url lets this failure escape instead of raising 'could not fetch'",
+)
+def test_s4_fetch_url_wraps_read_failures(monkeypatch, resp, label):
+    _stub_fetch(monkeypatch, resp)
+    with pytest.raises(RuntimeError, match="could not fetch"):
+        sources.fetch_url("https://example.com/page")
