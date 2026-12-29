@@ -145,3 +145,19 @@ def test_age_days_reads_the_ledger_clock(monkeypatch):
     monkeypatch.setattr(ledger, "now", lambda: datetime(2030, 1, 11, tzinfo=UTC))
     assert util.age_days(date(2030, 1, 1)) == 10
     assert util.age_days("2030-01-10T00:00:00Z") == 1
+
+
+# -- walk_vault_md under a parent folder whose name it skips (audit S13) ------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S13: walk_vault_md tests absolute path parts, so a parent named .git* hides all",
+)
+def test_s13_vault_under_a_dot_git_prefixed_folder_is_still_walked(tmp_path):
+    vault = tmp_path / ".gitrepos" / "data" / "vault"
+    (vault / "intake").mkdir(parents=True)
+    page = vault / "intake" / "x.md"
+    page.write_text("---\ntype: note\n---\n", encoding="utf-8")
+
+    assert util.walk_vault_md(vault) == [page]
