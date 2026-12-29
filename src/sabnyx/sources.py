@@ -9,6 +9,7 @@ HTML-comment syntax:  <!-- source-id:sabnyx-sources:<filename> -->
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import hashlib
 import http.client
@@ -216,7 +217,10 @@ def fetch_url(url: str, timeout: int = 30) -> str:
             # read at most MAX_FETCH_BYTES: bounded memory even if the server
             # lies about (or omits) Content-Length.
             raw = resp.read(MAX_FETCH_BYTES)
-        if looks_binary(raw):
+        # UTF-16 and UTF-32 text is full of NUL bytes: the sniff would refuse
+        # it. The declared text type and the decode stand for those.
+        wide = codecs.lookup(charset).name.startswith(("utf-16", "utf-32"))
+        if not wide and looks_binary(raw):
             raise ValueError(f"the {media_type} response body is binary; sources are text only")
         return strip_data_uris(raw.decode(charset, errors="replace"))
     # OSError covers URLError, timeouts, DNS and a reset connection;
