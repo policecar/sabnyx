@@ -848,7 +848,8 @@ def ingest_text(
     The whole capture -> propose -> apply pipeline every channel shares. Returns
     ``(summary, written_paths)``; the summary ends with a line naming any
     proposed file that was not filed because an intake file already holds the
-    same text. An identical retained source is reused: if an earlier ingest
+    same text, and then one saying so when the source was cut to
+    MAX_SOURCE_CHARS. An identical retained source is reused: if an earlier ingest
     of it was applied and a note recorded for it (one it wrote, or one that
     already held a proposed text) is still in intake with that text, nothing
     is extracted again and ``ingest.skipped`` is ledgered; otherwise it is
@@ -860,8 +861,15 @@ def ingest_text(
     # request must leave no artifact behind (see spend.check_ingress_cap).
     spend.check_ingress_cap(actor)
     # The model must read exactly what was captured (Gate 3: the immutable
-    # artifact is the audit record of the extraction input).
-    text = text[: sources.MAX_SOURCE_CHARS]
+    # artifact is the audit record of the extraction input). The reply says
+    # when the source was cut: the sender cannot see the console.
+    cut = ""
+    if len(text) > sources.MAX_SOURCE_CHARS:
+        cut = (
+            f"\n\nsource cut to {sources.MAX_SOURCE_CHARS:,} of {len(text):,} characters; "
+            "the rest was not read."
+        )
+        text = text[: sources.MAX_SOURCE_CHARS]
     src_path = sources.capture(
         text=text,
         slug=title,
@@ -903,7 +911,10 @@ def ingest_text(
             subject=src_rel,
             payload={"reason": "already_applied", "notes": waiting},
         )
-        return f"already ingested as {src_rel} (still in intake: {', '.join(waiting)}).", []
+        return (
+            f"already ingested as {src_rel} (still in intake: {', '.join(waiting)}).{cut}",
+            [],
+        )
     try:
         proposal = build_ingest_proposal(
             text=text,
@@ -928,7 +939,7 @@ def ingest_text(
     summary = proposal.changeset.summary
     if duplicates:
         summary += "\n\nnot filed again: same text as " + ", ".join(duplicates)
-    return summary, written
+    return summary + cut, written
 
 
 # -- ask --------------------------------------------------------------------------------
