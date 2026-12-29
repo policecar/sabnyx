@@ -37,14 +37,16 @@ def allowlist() -> set[str]:
 
 
 class TokenRejected(RuntimeError):
-    """Telegram answered as it is understood to for a bad bot token: 401
-    (taken to mean revoked or wrong) or 404 (taken to mean not a token).
-    serve stops on it, as no retry fixes a bad token. The mapping is an
-    assumption, not observed here; see _TOKEN_REJECTED_STATUS."""
+    """Telegram refused the bot token: 401 (a well-formed but wrong token)
+    or 404 (not a token at all). serve stops on it, as no retry fixes a bad
+    token; see _TOKEN_REJECTED_STATUS."""
 
 
-# What Telegram is understood to answer for a bad token. Not observed here:
-# the tests stub the network.
+# What Telegram answers for a bad token, probed by hand with made-up tokens
+# (2026-12-29): getUpdates gave 401 "Unauthorized" for `bot123456:<wrong>`
+# and 404 "Not Found" for `bot<not a token>`. The tests stub the network.
+# Not ruled out: a 401/404 for a valid token (an outage); serve would then
+# stop with exit 2 and stay stopped under RestartPreventExitStatus=2.
 _TOKEN_REJECTED_STATUS = frozenset({401, 404})
 
 
