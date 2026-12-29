@@ -202,8 +202,10 @@ def fetch_url(url: str, timeout: int = 30) -> str:
     redirects re-validated per hop, and the body capped at MAX_FETCH_BYTES.
 
     Text only: a response whose Content-Type is not text-like (a PDF, an
-    image) or whose body looks binary is refused. Every failure, the read
-    and the decode included, raises RuntimeError("could not fetch ...").
+    image) or whose body looks binary is refused. A body declared UTF-16 or
+    UTF-32 is exempt from the NUL test (such text is full of NULs) but not
+    from the PDF one. Every failure, the read and the decode included,
+    raises RuntimeError("could not fetch ...").
     """
     try:
         _guard_url(url)
@@ -217,10 +219,11 @@ def fetch_url(url: str, timeout: int = 30) -> str:
             # read at most MAX_FETCH_BYTES: bounded memory even if the server
             # lies about (or omits) Content-Length.
             raw = resp.read(MAX_FETCH_BYTES)
-        # UTF-16 and UTF-32 text is full of NUL bytes: the sniff would refuse
-        # it. The declared text type and the decode stand for those.
+        # UTF-16 and UTF-32 text is full of NUL bytes: the NUL test would
+        # refuse it. A PDF is refused whatever charset it is labelled with.
         wide = codecs.lookup(charset).name.startswith(("utf-16", "utf-32"))
-        if not wide and looks_binary(raw):
+        binary = raw.startswith(b"%PDF-") if wide else looks_binary(raw)
+        if binary:
             raise ValueError(f"the {media_type} response body is binary; sources are text only")
         return strip_data_uris(raw.decode(charset, errors="replace"))
     # OSError covers URLError, timeouts, DNS and a reset connection;

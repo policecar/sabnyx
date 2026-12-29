@@ -282,6 +282,13 @@ def test_fetch_url_reads_utf16_and_utf32_text(monkeypatch, charset):
     assert sources.fetch_url("https://example.com/page") == "<p>words</p>"
 
 
+@pytest.mark.parametrize("charset", ["utf-16", "utf-32"])
+def test_fetch_url_refuses_a_pdf_labelled_as_wide_text(monkeypatch, charset):
+    _stub_fetch(monkeypatch, _HttpResp(PDF_BYTES, f"text/html; charset={charset}"))
+    with pytest.raises(RuntimeError, match="body is binary"):
+        sources.fetch_url("https://example.com/page")
+
+
 def test_fetch_url_refuses_a_binary_body_served_as_text(monkeypatch):
     _stub_fetch(monkeypatch, _HttpResp(PDF_BYTES, "text/html"))
     with pytest.raises(RuntimeError, match="body is binary"):
