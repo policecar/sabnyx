@@ -558,3 +558,67 @@ def test_ingest_names_the_review_queue_only_after_a_write(tmp_vault, monkeypatch
     assert result.exit_code == 0, result.output
     assert "ingest complete (0 file(s))" in result.output
     assert REMINDER not in result.output
+
+
+# -- binary files and truncation (audit S4) --------------------------------------
+
+PDF_BYTES = (
+    b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj\n<< /Length 9 >>\nstream\n\x00\x01\x9c\xff\xfe\x00\x8a\n"
+)
+
+
+def _ingest_stub(monkeypatch) -> list[str]:
+    seen: list[str] = []
+
+    def fake(**kwargs):
+        seen.append(kwargs["user"])
+        return IngestChangeset(summary="nothing extracted")
+
+    monkeypatch.setattr(llm, "parse_structured", fake)
+    return seen
+
+
+def test_s4_ingest_refuses_a_binary_file(tmp_vault, monkeypatch, tmp_path):
+    from sabnyx.commands import ingest
+
+    seen = _ingest_stub(monkeypatch)
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(PDF_BYTES * 20)
+
+    result = CliRunner().invoke(ingest.ingest_cmd, [str(pdf), "--yes"])
+
+    captured = list(tmp_vault["SOURCES"].glob("*.md"))
+    assert not seen, "PDF bytes were sent to the model"
+    assert not captured, f"PDF bytes were stored as a text source: {captured}"
+    assert result.exit_code != 0
+
+
+def test_s4_ingest_says_when_it_truncates(tmp_vault, monkeypatch, tmp_path):
+    from sabnyx.commands import ingest
+
+    _ingest_stub(monkeypatch)
+    monkeypatch.setattr(sources, "MAX_SOURCE_CHARS", 50)
+    long = tmp_path / "long.md"
+    long.write_text("word " * 100, encoding="utf-8")
+
+    result = CliRunner().invoke(ingest.ingest_cmd, [str(long), "--yes"])
+
+    assert result.exit_code == 0, result.output
+    stored = next(tmp_vault["SOURCES"].glob("*.md")).read_text(encoding="utf-8")
+    assert len(stored) == 50  # the cut happened
+    assert "truncat" in result.output.lower() or "cut" in result.output.lower(), result.output
+
+
+def test_ingest_url_fetch_failure_is_a_message_not_a_traceback(tmp_vault, monkeypatch):
+    from sabnyx.commands import ingest as ingest_mod
+
+    def refuse(url):
+        raise RuntimeError(f"could not fetch {url}: not a text response (application/pdf)")
+
+    monkeypatch.setattr(ingest_mod.sources, "fetch_url", refuse)
+    result, calls = _run_ingest(tmp_vault, monkeypatch, ["--url", "https://example.com/a.pdf"])
+
+    assert result.exit_code == 1
+    assert "not a text response (application/pdf)" in result.output
+    assert not calls
+    assert not list(tmp_vault["SOURCES"].glob("*.md"))
