@@ -21,6 +21,7 @@ from .commands.serve_http import serve_http_cmd
 from .commands.tend import tend_cmd
 from .commands.triage import triage_cmd
 from .commands.verify import verify_cmd
+from .commands.where import where_cmd
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -51,6 +52,7 @@ main.add_command(observations_cmd)
 main.add_command(serve_cmd)
 main.add_command(serve_http_cmd)
 main.add_command(verify_cmd)
+main.add_command(where_cmd)
 
 
 if __name__ == "__main__":
