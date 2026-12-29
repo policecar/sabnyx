@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from click.testing import CliRunner
 
 from sabnyx import fm, ledger
@@ -469,3 +470,39 @@ def test_health_currency_and_materia_gates(tmp_vault):
     assert audit.payload["untracked_provenance"] == 1  # only "untracked"
     # cost_ratio is a fixed-precision string (hashed payloads forbid floats).
     assert audit.payload["cost_ratio"] == "0.000"  # no intake files
+
+
+# -- the context budget (audit S5) ------------------------------------------------
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="audit S5: scan reports every atlas file as scanned; pages past the budget are not sent",
+)
+def test_s5_scan_reports_the_pages_it_actually_sent(tmp_vault, monkeypatch):
+    from sabnyx import llm
+    from sabnyx.commands import scan as scan_mod
+
+    pages = 130  # x 2,500 body chars each: past context.TOTAL_CHARS (300,000)
+    for i in range(pages):
+        _atlas(
+            tmp_vault["ATLAS_CONCEPTS"],
+            f"page-{i:03d}",
+            "a long enough description that satisfies the 30 char limit here",
+            body="x" * 3000,
+        )
+    prompts: list[str] = []
+
+    def fake(**kwargs):
+        prompts.append(kwargs["user"])
+        return ContradictionScan(summary="coherent", findings=[])
+
+    monkeypatch.setattr(llm, "parse_structured", fake)
+
+    result = CliRunner().invoke(scan_mod.scan_cmd, ["--yes"])
+
+    assert result.exit_code == 0, result.output
+    sent = prompts[0].count("\n### page-") + prompts[0].startswith("### page-")
+    reported = _kinds("scan.completed")[0].payload["files_scanned"]
+    assert sent < pages  # the budget did cut the atlas
+    assert reported == sent, f"ledger says {reported} files scanned; the model saw {sent}"
