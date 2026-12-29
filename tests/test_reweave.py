@@ -313,6 +313,41 @@ def test_reweave_skips_a_link_target_whose_yaml_error_quotes_markup(tmp_vault, m
     assert [e.subject for e in ledger.replay() if e.kind == "reweave.completed"] == [rel]
 
 
+@pytest.mark.xfail(
+    strict=True,
+    reason="a link target that is not UTF-8 raises UnicodeDecodeError out of tend's reweave pass",
+)
+def test_tend_skips_a_link_target_that_is_not_utf8(tmp_vault, monkeypatch):
+    """The model may propose a link into any page in the index, and a page
+    saved in another encoding stays in it: skip that page, as one with bad
+    frontmatter is skipped, and finish the run."""
+    from sabnyx.commands import reweave as rw
+    from sabnyx.commands import tend
+
+    concepts = tmp_vault["ATLAS_CONCEPTS"]
+    target = _make_atlas_file(concepts, "alpha", "a concept about alpha things, long enough yes")
+    latin1 = concepts / "beta.md"
+    latin1.write_bytes("---\ntype: concept\ndescription: caf\xe9\n---\nbody\n".encode("latin-1"))
+    original = latin1.read_bytes()
+    rel = str(target.relative_to(tmp_vault["DATA_ROOT"]))
+    _propose_reweave(rel)
+    changeset = ReweaveChangeset(
+        summary="alpha bridges to beta",
+        related_additions=[
+            RelatedAddition(file="beta", add_links=["alpha"], reason="same", priority="bridge")
+        ],
+        observations=[],
+    )
+    monkeypatch.setattr(rw.llm, "parse_structured", lambda **kwargs: changeset)
+
+    result = CliRunner().invoke(tend.tend_cmd, ["--yes", "--no-health"])
+
+    assert not isinstance(result.exception, UnicodeDecodeError), repr(result.exception)
+    assert result.exit_code == 0, result.output
+    assert latin1.read_bytes() == original  # untouched
+    assert [e.subject for e in ledger.replay() if e.kind == "reweave.completed"] == [rel]
+
+
 def test_reweave_observation_records_producer_reweave(tmp_vault, monkeypatch):
     from sabnyx import observations
 
