@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
 from click.testing import CliRunner
 
 from sabnyx import fm, ledger
@@ -475,10 +474,6 @@ def test_health_currency_and_materia_gates(tmp_vault):
 # -- the context budget (audit S5) ------------------------------------------------
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="audit S5: scan reports every atlas file as scanned; pages past the budget are not sent",
-)
 def test_s5_scan_reports_the_pages_it_actually_sent(tmp_vault, monkeypatch):
     from sabnyx import llm
     from sabnyx.commands import scan as scan_mod
@@ -506,3 +501,30 @@ def test_s5_scan_reports_the_pages_it_actually_sent(tmp_vault, monkeypatch):
     reported = _kinds("scan.completed")[0].payload["files_scanned"]
     assert sent < pages  # the budget did cut the atlas
     assert reported == sent, f"ledger says {reported} files scanned; the model saw {sent}"
+
+
+def test_scan_says_how_many_pages_the_budget_left_out(tmp_vault, monkeypatch):
+    for i in range(130):
+        _atlas(
+            tmp_vault["ATLAS_CONCEPTS"],
+            f"page-{i:03d}",
+            "a page whose description is long enough to load",
+            body="x" * 3000,
+        )
+
+    result, calls = _run_scan(monkeypatch, ["--yes"], scan=ContradictionScan(summary="ok"))
+
+    assert result.exit_code == 0, result.output
+    sent = calls[0]["user"].count("\n### page-")
+    assert 0 < sent < 130
+    assert f"scanning {sent} of 130 atlas files" in result.output
+    assert f"{130 - sent} atlas file(s) left out" in result.output
+
+
+def test_scan_within_the_budget_reports_nothing_left_out(tmp_vault, monkeypatch):
+    _four_pages(tmp_vault)
+
+    result, _calls = _run_scan(monkeypatch, ["--yes"], scan=ContradictionScan(summary="ok"))
+
+    assert "scanning 4 of 4 atlas files" in result.output
+    assert "left out" not in result.output

@@ -246,3 +246,26 @@ def test_vector_exclude_is_honored(atlas, monkeypatch):
     )
     assert "### vector-search" not in out
     assert "### markdown-surfaces" in out
+
+
+def test_render_excerpts_lists_the_pages_it_holds(tmp_path):
+    """Trimmed to fit counts as held; past the budget does not."""
+    d = tmp_path / "atlas" / "concepts"
+    d.mkdir(parents=True)
+    for slug in ("a", "b", "c"):
+        _atlas_file(
+            d,
+            slug,
+            description=f"page {slug}, whose description is long enough to load",
+            body="w" * 100,
+        )
+    index = context.slug_index(d)
+    budget = len(context.excerpts({"a": index["a"]})) + 130  # b header ~75: b is trimmed
+
+    text, held = context.render_excerpts(index, total_chars=budget)
+
+    assert held == ["a", "b"]
+    assert "### b" in text
+    assert text.rstrip().endswith("[…]")  # b's excerpt was trimmed to fit
+    assert "### c" not in text
+    assert text == context.excerpts(index, total_chars=budget)
