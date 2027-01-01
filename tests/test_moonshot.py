@@ -256,3 +256,30 @@ def test_provider_error_with_an_empty_body(monkeypatch):
     message = _call_answered(monkeypatch, 404, "")
 
     assert message.endswith("(empty body)")
+
+
+def test_openai_compatible_uses_configured_timeout(monkeypatch):
+    import httpx
+
+    monkeypatch.delenv("SABNYX_LLM_API_KEY", raising=False)
+    monkeypatch.setenv("MOONSHOT_API_KEY", "sk-kimi")
+    monkeypatch.setenv("SABNYX_LLM_TIMEOUT", "1500")
+    seen: dict[str, object] = {}
+
+    def fake_post(*a, **k):
+        seen["timeout"] = k.get("timeout")
+        return _FakeResp(_completion('{"ok": true, "note": "hi"}'))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    llm._call_openai_compatible(
+        prov="moonshot",
+        model="kimi-k2.6",
+        task_system="t",
+        user="u",
+        output_format=HealthProbe,
+        max_tokens=64_000,
+        purpose="ingest:test",
+    )
+    assert isinstance(seen["timeout"], httpx.Timeout)
+    assert seen["timeout"].read == 1500.0
+    assert seen["timeout"].connect == 10.0

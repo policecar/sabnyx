@@ -12,6 +12,7 @@ from __future__ import annotations
 import codecs
 import contextlib
 import hashlib
+import html.parser
 import http.client
 import ipaddress
 import os
@@ -28,8 +29,23 @@ from .paths import DATA_ROOT, SOURCES, ensure_tree
 from .schemas import ExtractionDepth
 from .util import slugify
 
-# Cap pathological inputs; well under the 1M-token context either way.
-MAX_SOURCE_CHARS = 600_000
+# Cap pathological inputs so extracted text + system prompt + vault indexes +
+# the 64K output budget stay safely inside 200K-256K model context windows
+# (override with SABNYX_MAX_SOURCE_CHARS).
+MAX_SOURCE_CHARS = 300_000
+
+
+def max_source_chars() -> int:
+    """Active source character cap: SABNYX_MAX_SOURCE_CHARS or MAX_SOURCE_CHARS."""
+    raw = os.environ.get("SABNYX_MAX_SOURCE_CHARS", "").strip()
+    if not raw:
+        return MAX_SOURCE_CHARS
+    try:
+        value = int(raw)
+    except ValueError:
+        return MAX_SOURCE_CHARS
+    return value if value > 0 else MAX_SOURCE_CHARS
+
 
 # Hard byte cap on a fetched body: bound memory before we ever decode/truncate
 # (a server that lies about Content-Length, or simply serves something huge,
@@ -193,10 +209,232 @@ def strip_data_uris(text: str) -> str:
     )
 
 
+_HTML_TYPES = frozenset({"text/html", "application/xhtml+xml"})
+HTML_SUFFIXES = frozenset({".html", ".htm", ".xhtml"})
+
+# Container tags whose subtree is never readable prose (code, stylesheets,
+# vector paths, media/embeds, hidden templates). Void tags like <embed> and
+# <img> have no children and are dropped implicitly.
+_SKIP_TAGS = frozenset(
+    {
+        "script",
+        "style",
+        "svg",
+        "noscript",
+        "template",
+        "canvas",
+        "iframe",
+        "object",
+        "audio",
+        "video",
+    }
+)
+_HEADING_LEVELS: dict[str, int] = {f"h{i}": i for i in range(1, 7)}
+_PARAGRAPH_TAGS = frozenset(
+    {
+        "article",
+        "aside",
+        "blockquote",
+        "details",
+        "dialog",
+        "fieldset",
+        "figcaption",
+        "figure",
+        "footer",
+        "form",
+        "header",
+        "main",
+        "nav",
+        "ol",
+        "p",
+        "section",
+        "table",
+        "ul",
+    }
+)
+_LINE_TAGS = frozenset({"address", "dd", "div", "dl", "dt", "summary", "tr"})
+_WS_RE = re.compile(r"[ \t\r\n]+")
+_MULTI_NL_RE = re.compile(r"\n{3,}")
+_EMPTY_MARKER_LINE_RE = re.compile(r"^(?:#{1,6}|-)\s*$")
+
+
+class _HTMLTextExtractor(html.parser.HTMLParser):
+    """Extract readable text and semantic structure (headings, links, lists,
+    paragraphs, preformatted blocks) from HTML while stripping non-text
+    elements (<script>, <style>, <svg>, media, comments, presentation tags)."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self._skip_stack: list[str] = []
+        self._parts: list[str] = []
+        self._pre_depth = 0
+        self._in_title = False
+        self._title_parts: list[str] = []
+        self._link_stack: list[tuple[str | None, list[str]]] = []
+        self._row_has_cell = False
+
+    def _target(self) -> list[str]:
+        return self._link_stack[-1][1] if self._link_stack else self._parts
+
+    def _emit(self, text: str) -> None:
+        if text:
+            self._target().append(text)
+
+    def _emit_newline(self, count: int = 1) -> None:
+        buf = self._target()
+        existing = 0
+        for chunk in reversed(buf):
+            if not chunk:
+                continue
+            for ch in reversed(chunk):
+                if ch == "\n":
+                    existing += 1
+                else:
+                    break
+            if existing or any(ch != "\n" for ch in chunk):
+                break
+        if existing < count:
+            buf.append("\n" * (count - existing))
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if tag in _SKIP_TAGS:
+            self._skip_stack.append(tag)
+            return
+        if self._skip_stack:
+            return
+        if tag == "title":
+            self._in_title = True
+            return
+        if tag in _HEADING_LEVELS:
+            self._emit_newline(2)
+            self._emit("#" * _HEADING_LEVELS[tag] + " ")
+        elif tag == "pre":
+            self._emit_newline(2)
+            self._pre_depth += 1
+        elif tag == "li":
+            self._emit_newline(1)
+            self._emit("- ")
+        elif tag == "br":
+            self._emit("\n")
+        elif tag == "hr":
+            self._emit_newline(2)
+        elif tag == "tr":
+            self._emit_newline(1)
+            self._row_has_cell = False
+        elif tag in ("td", "th"):
+            if self._row_has_cell:
+                self._emit(" | ")
+            self._row_has_cell = True
+        elif tag in _PARAGRAPH_TAGS:
+            self._emit_newline(2)
+        elif tag in _LINE_TAGS:
+            self._emit_newline(1)
+        elif tag == "a":
+            href = dict(attrs).get("href")
+            clean_href = href.strip() if href else None
+            if clean_href and (
+                clean_href.startswith("#")
+                or clean_href.lower().startswith(("javascript:", "data:"))
+            ):
+                clean_href = None
+            self._link_stack.append((clean_href, []))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        tag = tag.lower()
+        if self._skip_stack or tag in _SKIP_TAGS:
+            return
+        if tag == "br":
+            self._emit("\n")
+        elif tag == "hr":
+            self._emit_newline(2)
+
+    def handle_endtag(self, tag: str) -> None:
+        tag = tag.lower()
+        if tag in _SKIP_TAGS:
+            if tag in self._skip_stack:
+                while self._skip_stack.pop() != tag:
+                    pass
+            return
+        if self._skip_stack:
+            return
+        if tag == "title":
+            self._in_title = False
+            return
+        if tag == "a" and self._link_stack:
+            href, buf = self._link_stack.pop()
+            label = "".join(buf).strip()
+            if not label:
+                return
+            if href and label != href:
+                if "\n" in label:
+                    self._emit(f"{label} ({href})")
+                else:
+                    self._emit(f"[{label}]({href})")
+            else:
+                self._emit(label)
+        elif tag == "pre":
+            if self._pre_depth:
+                self._pre_depth -= 1
+            self._emit_newline(2)
+        elif tag in _HEADING_LEVELS or tag in _PARAGRAPH_TAGS:
+            self._emit_newline(2)
+        elif tag == "li" or tag in _LINE_TAGS:
+            self._emit_newline(1)
+
+    def handle_data(self, data: str) -> None:
+        if self._skip_stack:
+            return
+        if self._in_title:
+            self._title_parts.append(data)
+            return
+        if self._pre_depth > 0:
+            self._emit(data)
+            return
+        cleaned = _WS_RE.sub(" ", data.replace("\xa0", " "))
+        if not cleaned:
+            return
+        # Avoid leading space right at the start of a line.
+        buf = self._target()
+        if cleaned.startswith(" ") and (not buf or buf[-1].endswith(("\n", " "))):
+            cleaned = cleaned.lstrip(" ")
+        if cleaned:
+            self._emit(cleaned)
+
+    def result(self) -> str:
+        # Flush any unclosed <a> tags so no text is silently dropped.
+        while self._link_stack:
+            _href, buf = self._link_stack.pop()
+            self._emit("".join(buf))
+        lines: list[str] = []
+        for line in "".join(self._parts).splitlines():
+            stripped_right = line.rstrip()
+            if _EMPTY_MARKER_LINE_RE.match(stripped_right):
+                continue
+            lines.append(stripped_right)
+        body = _MULTI_NL_RE.sub("\n\n", "\n".join(lines)).strip()
+        title = _WS_RE.sub(" ", "".join(self._title_parts).replace("\xa0", " ")).strip()
+        if title:
+            first_line = body.splitlines()[0].lstrip("# ").strip() if body else ""
+            if first_line.lower() != title.lower():
+                body = f"# {title}\n\n{body}" if body else f"# {title}"
+        return body
+
+
+def strip_html(html_text: str) -> str:
+    """Strip non-text HTML content (scripts, styles, SVGs, media, comments,
+    presentation markup) and return clean readable text with headings and links."""
+    extractor = _HTMLTextExtractor()
+    extractor.feed(html_text)
+    extractor.close()
+    return extractor.result()
+
+
 def fetch_url(url: str, timeout: int = 30) -> str:
-    """Fetch a URL's body as text. No HTML parsing — the model reads markup
-    fine, and the artifact as served is the point. The one edit is
-    `strip_data_uris`: embedded binaries are not text.
+    """Fetch a URL's body as text. HTML responses are stripped of non-text
+    content (`strip_html`: scripts, styles, SVGs, media, presentation markup);
+    all responses run `strip_data_uris` so embedded binaries never consume the
+    character cap or prompt budget.
 
     Hardened against SSRF: http(s) only, internal/reserved addresses refused,
     redirects re-validated per hop, and the body capped at MAX_FETCH_BYTES.
@@ -225,7 +463,10 @@ def fetch_url(url: str, timeout: int = 30) -> str:
         binary = raw.startswith(b"%PDF-") if wide else looks_binary(raw)
         if binary:
             raise ValueError(f"the {media_type} response body is binary; sources are text only")
-        return strip_data_uris(raw.decode(charset, errors="replace"))
+        text = raw.decode(charset, errors="replace")
+        if media_type in _HTML_TYPES:
+            text = strip_html(text)
+        return strip_data_uris(text)
     # OSError covers URLError, timeouts, DNS and a reset connection;
     # HTTPException a short read; LookupError a charset Python does not know.
     except (OSError, http.client.HTTPException, ValueError, LookupError) as e:
@@ -323,8 +564,9 @@ def capture(
     call published a new artifact; reuse appends nothing.
     """
     ensure_tree()
-    if len(text) > MAX_SOURCE_CHARS:
-        text = text[:MAX_SOURCE_CHARS]
+    cap = max_source_chars()
+    if len(text) > cap:
+        text = text[:cap]
 
     header = ""
     if source_url:

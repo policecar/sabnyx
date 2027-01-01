@@ -883,12 +883,10 @@ def ingest_text(
     # artifact is the audit record of the extraction input). The reply says
     # when the source was cut: the sender cannot see the console.
     cut = ""
-    if len(text) > sources.MAX_SOURCE_CHARS:
-        cut = (
-            f"\n\nsource cut to {sources.MAX_SOURCE_CHARS:,} of {len(text):,} characters; "
-            "the rest was not read."
-        )
-        text = text[: sources.MAX_SOURCE_CHARS]
+    cap = sources.max_source_chars()
+    if len(text) > cap:
+        cut = f"\n\nsource cut to {cap:,} of {len(text):,} characters; the rest was not read."
+        text = text[:cap]
     src_path = sources.capture(
         text=text,
         slug=title,
