@@ -158,6 +158,8 @@ def handle(env: NormalizedEnvelope) -> str:
                 payload={"error": str(e), "action": "ingest_url"},
             )
             return "couldn't fetch that URL."
+        if not body.strip():
+            return "that URL had no readable text."
         title, source_kind, source_url = arg, "web", arg
     else:
         if not arg:

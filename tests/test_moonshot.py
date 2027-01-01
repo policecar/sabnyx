@@ -283,3 +283,17 @@ def test_openai_compatible_uses_configured_timeout(monkeypatch):
     assert isinstance(seen["timeout"], httpx.Timeout)
     assert seen["timeout"].read == 1500.0
     assert seen["timeout"].connect == 10.0
+
+    monkeypatch.setenv("SABNYX_LLM_TIMEOUT", "4")
+    llm._call_openai_compatible(
+        prov="moonshot",
+        model="kimi-k2.6",
+        task_system="t",
+        user="u",
+        output_format=HealthProbe,
+        max_tokens=64_000,
+        purpose="ingest:test",
+    )
+    assert isinstance(seen["timeout"], httpx.Timeout)
+    assert seen["timeout"].read == 4.0
+    assert seen["timeout"].connect == 4.0

@@ -186,6 +186,20 @@ def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
     assert text == "words\n\nmore words"
 
 
+def test_fetch_url_strips_embedded_data_on_non_html(monkeypatch) -> None:
+    """Non-HTML responses skip strip_html, so fetch_url must still run
+    strip_data_uris directly (ADR 0005)."""
+    body = f"before data:image/png;base64,{_PNG} after"
+    _stub_fetch(monkeypatch, _HttpResp(body.encode(), "text/plain; charset=utf-8"))
+
+    text = sources.fetch_url("https://example.net/notes.txt")
+
+    assert _PNG not in text
+    assert f"[sabnyx: {len(_PNG)} base64 chars removed]" in text
+    assert text.startswith("before ")
+    assert text.endswith(" after")
+
+
 # -- binary responses and read failures (audit S4) -------------------------------
 
 PDF_BYTES = (
@@ -359,6 +373,24 @@ def test_strip_html_drops_non_text_elements_and_keeps_structure() -> None:
 def test_strip_html_does_not_duplicate_matching_h1_title() -> None:
     page = "<html><head><title>Same Title</title></head><body><h1>Same Title</h1><p>Body.</p></body></html>"
     assert sources.strip_html(page) == "# Same Title\n\nBody."
+
+
+def test_strip_html_preserves_nested_blocks_in_lists_headings_tables_and_pre_lines() -> None:
+    assert (
+        sources.strip_html("<ul><li><p>First</p></li><li><p>Second</p></li></ul>")
+        == "- First\n- Second"
+    )
+    assert sources.strip_html("<h1><div>Hello</div></h1>") == "# Hello"
+    assert (
+        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>") == "A | B"
+    )
+    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "  #\n  -\n    code"
+    assert sources.strip_html('<h2><svg><path d="M0 0"/></svg></h2><p>Body</p>') == "Body"
+    # Unclosed HTML5 <li> must not suppress paragraph breaks later in the document.
+    assert (
+        sources.strip_html("<ul><li>One<li>Two</ul><p>Para 1</p><p>Para 2</p>")
+        == "- One\n- Two\n\nPara 1\n\nPara 2"
+    )
 
 
 def test_max_source_chars_default_and_env_override(monkeypatch) -> None:

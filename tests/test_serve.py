@@ -744,3 +744,23 @@ def test_serve_once_with_a_rejected_token_exits_2(tmp_vault, monkeypatch):
 
     assert result.exit_code == 2
     assert "the bot token was rejected" in result.output
+
+
+def test_serve_url_with_empty_body_does_not_capture_or_call_llm(tmp_vault, monkeypatch):
+    from sabnyx import services
+    from sabnyx.commands import serve
+
+    sent: list[tuple] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append((chat, text)))
+    monkeypatch.setattr(serve, "telegram_fetch", lambda url: "   \n")
+    monkeypatch.setattr(
+        services.llm,
+        "parse_structured",
+        lambda **kw: (_ for _ in ()).throw(AssertionError("LLM must not be called on empty body")),
+    )
+
+    serve._dispatch_batch([_update(1, "https://example.com/spa")], {"555"})
+
+    assert len(sent) == 1
+    assert "no readable text" in sent[0][1]
+    assert not list(tmp_vault["SOURCES"].rglob("*.md"))

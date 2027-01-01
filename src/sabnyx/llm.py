@@ -28,6 +28,7 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
+import math
 import os
 import re
 import time
@@ -234,6 +235,9 @@ def _charge_budget(purpose: str) -> None:
 
 # Provider statuses worth retrying: rate limit, transient 5xx, Anthropic 529.
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 529})
+# Mid-stream Anthropic SSE `event: error` types arrive over an HTTP 200 stream
+# (APIStatusError with status_code=200); retry the transient ones.
+_RETRYABLE_SSE_ERROR_TYPES = frozenset({"overloaded_error", "api_error"})
 # How much of a provider's error body goes into the exception text (and from
 # there into the ledger, which keeps the first 500 characters of a reason).
 _ERROR_BODY_CHARS = 300
@@ -271,7 +275,29 @@ def _llm_timeout() -> float:
         value = float(raw)
     except ValueError:
         return _DEFAULT_TIMEOUT_S
-    return value if value > 0 else _DEFAULT_TIMEOUT_S
+    return value if math.isfinite(value) and value > 0 else _DEFAULT_TIMEOUT_S
+
+
+def _http_timeout():
+    """Shared httpx.Timeout for all LLM backends: bounded connect timeout,
+    never exceeding the configured read timeout."""
+    import httpx
+
+    t = _llm_timeout()
+    return httpx.Timeout(t, connect=min(10.0, t))
+
+
+def _is_retryable_anthropic_status(err: object) -> bool:
+    """True for retryable HTTP statuses and transient mid-stream SSE errors."""
+    status = getattr(err, "status_code", None)
+    if status in _RETRYABLE_STATUS:
+        return True
+    if status == 200:
+        body = getattr(err, "body", None)
+        err_obj = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err_obj, dict) and err_obj.get("type") in _RETRYABLE_SSE_ERROR_TYPES:
+            return True
+    return False
 
 
 def _max_retries() -> int:
@@ -453,18 +479,19 @@ def _call_anthropic(
     """Native Anthropic API: structured outputs, prompt caching on the stable
     contract block, adaptive thinking.
 
-    Uses messages.create + output_config rather than messages.parse: the SDK's
+    Uses messages.stream + output_config rather than messages.parse: the SDK's
     parse validates the output itself and raises a bare ValidationError that
     discards the raw text, which killed StructuredOutputError-based salvage on
     the default provider. We send the same strict schema the SDK would, then
     validate here so a failure carries raw_content."""
     import anthropic
+    import httpx
 
     # The SDK's own strict-schema transform — exactly what messages.parse sends.
     # Private path, but the SDK is pinned and test_llm_boundary pins the import.
     from anthropic.lib._parse._transform import transform_schema
 
-    client = anthropic.Anthropic(timeout=_llm_timeout())
+    client = anthropic.Anthropic(timeout=_http_timeout())
     params = anthropic_params(
         model=model,
         role=role,
@@ -490,12 +517,15 @@ def _call_anthropic(
                 response = stream.get_final_message()
             break
         except anthropic.APIStatusError as e:
-            # RateLimitError (429) and InternalServerError (5xx) subclass this.
-            if attempt >= retries or e.status_code not in _RETRYABLE_STATUS:
+            # RateLimitError (429), InternalServerError (5xx), and mid-stream
+            # SSE overloaded_error/api_error events (status_code=200).
+            if attempt >= retries or not _is_retryable_anthropic_status(e):
                 raise
             time.sleep(_backoff_seconds(attempt))
-        except anthropic.APIConnectionError:
-            # Network blip / timeout (APITimeoutError subclasses this).
+        except (anthropic.APIConnectionError, httpx.HTTPError):
+            # Initial connection/timeout errors raise APIConnectionError;
+            # mid-stream timeouts/resets escape get_final_message() as raw
+            # httpx.HTTPError (ReadTimeout, RemoteProtocolError, ReadError).
             if attempt >= retries:
                 raise
             time.sleep(_backoff_seconds(attempt))
@@ -664,7 +694,7 @@ def _call_openai_compatible(
 
     def _post(b: dict) -> dict:
         retries = _max_retries()
-        timeout = httpx.Timeout(_llm_timeout(), connect=10.0)
+        timeout = _http_timeout()
         r = None
         for attempt in range(retries + 1):
             r = httpx.post(f"{base_url}/chat/completions", json=b, headers=headers, timeout=timeout)

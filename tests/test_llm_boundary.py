@@ -171,6 +171,8 @@ def test_ask_salvage_fires_on_anthropic(tmp_vault, monkeypatch):
 
 
 def test_parse_structured_default_max_tokens_and_env_override(tmp_vault, monkeypatch):
+    import httpx
+
     monkeypatch.delenv("SABNYX_LLM_PROVIDER", raising=False)
     monkeypatch.delenv("SABNYX_LLM_MAX_TOKENS", raising=False)
     monkeypatch.delenv("SABNYX_LLM_TIMEOUT", raising=False)
@@ -185,10 +187,12 @@ def test_parse_structured_default_max_tokens_and_env_override(tmp_vault, monkeyp
     )
     assert _FakeAnthropic.last_params is not None
     assert _FakeAnthropic.last_params["max_tokens"] == 64_000
-    assert _FakeAnthropic.last_timeout == 1200.0
+    assert isinstance(_FakeAnthropic.last_timeout, httpx.Timeout)
+    assert _FakeAnthropic.last_timeout.read == 1200.0
+    assert _FakeAnthropic.last_timeout.connect == 10.0
 
     monkeypatch.setenv("SABNYX_LLM_MAX_TOKENS", "100000")
-    monkeypatch.setenv("SABNYX_LLM_TIMEOUT", "1800")
+    monkeypatch.setenv("SABNYX_LLM_TIMEOUT", "3")
     llm.parse_structured(
         task_system="t",
         user="u",
@@ -198,7 +202,9 @@ def test_parse_structured_default_max_tokens_and_env_override(tmp_vault, monkeyp
         purpose="test:override",
     )
     assert _FakeAnthropic.last_params["max_tokens"] == 100_000
-    assert _FakeAnthropic.last_timeout == 1800.0
+    assert isinstance(_FakeAnthropic.last_timeout, httpx.Timeout)
+    assert _FakeAnthropic.last_timeout.read == 3.0
+    assert _FakeAnthropic.last_timeout.connect == 3.0
 
 
 def test_max_tokens_and_timeout_invalid_env_fall_back(monkeypatch):
@@ -207,3 +213,79 @@ def test_max_tokens_and_timeout_invalid_env_fall_back(monkeypatch):
         assert llm._default_max_tokens() == llm._DEFAULT_MAX_TOKENS
         monkeypatch.setenv("SABNYX_LLM_TIMEOUT", bad)
         assert llm._llm_timeout() == llm._DEFAULT_TIMEOUT_S
+    for non_finite in ("inf", "infinity", "-inf", "nan", "1e309"):
+        monkeypatch.setenv("SABNYX_LLM_TIMEOUT", non_finite)
+        assert llm._llm_timeout() == llm._DEFAULT_TIMEOUT_S
+
+
+def _install_flaky_anthropic(monkeypatch, first_exc: Exception, ok_text: str):
+    """Install a fake Anthropic client whose stream() fails once, then succeeds."""
+    calls = {"n": 0}
+    ok_resp = SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=ok_text)],
+        stop_reason="end_turn",
+        usage=SimpleNamespace(input_tokens=7, output_tokens=3),
+    )
+
+    class _FlakyStream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return None
+
+        def get_final_message(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise first_exc
+            return ok_resp
+
+    class _Client:
+        def __init__(self, timeout=None):
+            self.messages = SimpleNamespace(stream=lambda **params: _FlakyStream())
+
+    monkeypatch.setattr("anthropic.Anthropic", _Client)
+    monkeypatch.setattr(llm.time, "sleep", lambda _s: None)
+    monkeypatch.setenv("SABNYX_LLM_MAX_RETRIES", "2")
+    return calls
+
+
+def test_anthropic_retries_mid_stream_httpx_error(tmp_vault, monkeypatch):
+    import httpx
+
+    calls = _install_flaky_anthropic(
+        monkeypatch, httpx.ReadTimeout("mid-stream timeout"), '{"ok": true, "note": "recovered"}'
+    )
+    parsed, _usage = _call_anthropic()
+    assert parsed.note == "recovered"
+    assert calls["n"] == 2
+
+
+def test_anthropic_retries_mid_stream_sse_overloaded_error(tmp_vault, monkeypatch):
+    import anthropic
+    import httpx
+
+    sse_err = anthropic.APIStatusError(
+        "Overloaded",
+        response=httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com")),
+        body={"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}},
+    )
+    calls = _install_flaky_anthropic(monkeypatch, sse_err, '{"ok": true, "note": "recovered"}')
+    parsed, _usage = _call_anthropic()
+    assert parsed.note == "recovered"
+    assert calls["n"] == 2
+
+
+def test_anthropic_does_not_retry_non_transient_sse_error(tmp_vault, monkeypatch):
+    import anthropic
+    import httpx
+
+    sse_err = anthropic.APIStatusError(
+        "Invalid",
+        response=httpx.Response(200, request=httpx.Request("POST", "https://api.anthropic.com")),
+        body={"type": "error", "error": {"type": "invalid_request_error", "message": "bad"}},
+    )
+    calls = _install_flaky_anthropic(monkeypatch, sse_err, '{"ok": true, "note": "never"}')
+    with pytest.raises(anthropic.APIStatusError):
+        _call_anthropic()
+    assert calls["n"] == 1

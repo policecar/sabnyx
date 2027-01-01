@@ -255,7 +255,6 @@ _PARAGRAPH_TAGS = frozenset(
 _LINE_TAGS = frozenset({"address", "dd", "div", "dl", "dt", "summary", "tr"})
 _WS_RE = re.compile(r"[ \t\r\n]+")
 _MULTI_NL_RE = re.compile(r"\n{3,}")
-_EMPTY_MARKER_LINE_RE = re.compile(r"^(?:#{1,6}|-)\s*$")
 
 
 class _HTMLTextExtractor(html.parser.HTMLParser):
@@ -268,6 +267,7 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
         self._skip_stack: list[str] = []
         self._parts: list[str] = []
         self._pre_depth = 0
+        self._inline_block_stack: list[str] = []
         self._in_title = False
         self._title_parts: list[str] = []
         self._link_stack: list[tuple[str | None, list[str]]] = []
@@ -284,8 +284,6 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
         buf = self._target()
         existing = 0
         for chunk in reversed(buf):
-            if not chunk:
-                continue
             for ch in reversed(chunk):
                 if ch == "\n":
                     existing += 1
@@ -295,6 +293,15 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
                 break
         if existing < count:
             buf.append("\n" * (count - existing))
+
+    def _emit_inline_sep(self) -> None:
+        buf = self._target()
+        if buf and not buf[-1].endswith(("\n", " ")):
+            buf.append(" ")
+
+    def _pop_inline_block(self, *tags: str) -> None:
+        while self._inline_block_stack and self._inline_block_stack[-1] in tags:
+            self._inline_block_stack.pop()
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         tag = tag.lower()
@@ -309,27 +316,40 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
         if tag in _HEADING_LEVELS:
             self._emit_newline(2)
             self._emit("#" * _HEADING_LEVELS[tag] + " ")
+            self._inline_block_stack.append(tag)
         elif tag == "pre":
             self._emit_newline(2)
             self._pre_depth += 1
         elif tag == "li":
+            self._pop_inline_block("li")
             self._emit_newline(1)
             self._emit("- ")
+            self._inline_block_stack.append("li")
         elif tag == "br":
             self._emit("\n")
         elif tag == "hr":
             self._emit_newline(2)
         elif tag == "tr":
+            self._pop_inline_block("td", "th")
             self._emit_newline(1)
             self._row_has_cell = False
         elif tag in ("td", "th"):
+            self._pop_inline_block("td", "th")
             if self._row_has_cell:
-                self._emit(" | ")
+                buf = self._target()
+                self._emit("| " if buf and buf[-1].endswith(" ") else " | ")
             self._row_has_cell = True
+            self._inline_block_stack.append(tag)
         elif tag in _PARAGRAPH_TAGS:
-            self._emit_newline(2)
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(2)
         elif tag in _LINE_TAGS:
-            self._emit_newline(1)
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(1)
         elif tag == "a":
             href = dict(attrs).get("href")
             clean_href = href.strip() if href else None
@@ -377,10 +397,45 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
             if self._pre_depth:
                 self._pre_depth -= 1
             self._emit_newline(2)
-        elif tag in _HEADING_LEVELS or tag in _PARAGRAPH_TAGS:
-            self._emit_newline(2)
-        elif tag == "li" or tag in _LINE_TAGS:
-            self._emit_newline(1)
+        elif tag in _HEADING_LEVELS:
+            self._pop_inline_block(tag)
+            buf = self._target()
+            prefix = "#" * _HEADING_LEVELS[tag] + " "
+            if buf and buf[-1] == prefix:
+                buf.pop()
+            else:
+                self._emit_newline(2)
+        elif tag == "li":
+            self._pop_inline_block("li")
+            buf = self._target()
+            if buf and buf[-1] == "- ":
+                buf.pop()
+            else:
+                self._emit_newline(1)
+        elif tag in ("td", "th"):
+            self._pop_inline_block("td", "th")
+        elif tag in ("ul", "ol"):
+            self._pop_inline_block("li")
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(2)
+        elif tag in ("tr", "table"):
+            self._pop_inline_block("td", "th")
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(2 if tag == "table" else 1)
+        elif tag in _PARAGRAPH_TAGS:
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(2)
+        elif tag in _LINE_TAGS:
+            if self._inline_block_stack:
+                self._emit_inline_sep()
+            else:
+                self._emit_newline(1)
 
     def handle_data(self, data: str) -> None:
         if self._skip_stack:
@@ -392,8 +447,6 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
             self._emit(data)
             return
         cleaned = _WS_RE.sub(" ", data.replace("\xa0", " "))
-        if not cleaned:
-            return
         # Avoid leading space right at the start of a line.
         buf = self._target()
         if cleaned.startswith(" ") and (not buf or buf[-1].endswith(("\n", " "))):
@@ -406,13 +459,8 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
         while self._link_stack:
             _href, buf = self._link_stack.pop()
             self._emit("".join(buf))
-        lines: list[str] = []
-        for line in "".join(self._parts).splitlines():
-            stripped_right = line.rstrip()
-            if _EMPTY_MARKER_LINE_RE.match(stripped_right):
-                continue
-            lines.append(stripped_right)
-        body = _MULTI_NL_RE.sub("\n\n", "\n".join(lines)).strip()
+        lines = [line.rstrip() for line in "".join(self._parts).splitlines()]
+        body = _MULTI_NL_RE.sub("\n\n", "\n".join(lines)).strip("\n")
         title = _WS_RE.sub(" ", "".join(self._title_parts).replace("\xa0", " ")).strip()
         if title:
             first_line = body.splitlines()[0].lstrip("# ").strip() if body else ""
