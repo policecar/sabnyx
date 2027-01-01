@@ -294,10 +294,13 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
         if existing < count:
             buf.append("\n" * (count - existing))
 
-    def _emit_inline_sep(self) -> None:
-        buf = self._target()
-        if buf and not buf[-1].endswith(("\n", " ")):
-            buf.append(" ")
+    def _emit_block_sep(self, newlines: int) -> None:
+        if self._inline_block_stack:
+            buf = self._target()
+            if buf and not buf[-1].endswith(("\n", " ")):
+                buf.append(" ")
+        else:
+            self._emit_newline(newlines)
 
     def _pop_inline_block(self, *tags: str) -> None:
         while self._inline_block_stack and self._inline_block_stack[-1] in tags:
@@ -341,15 +344,9 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
             self._row_has_cell = True
             self._inline_block_stack.append(tag)
         elif tag in _PARAGRAPH_TAGS:
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(2)
+            self._emit_block_sep(2)
         elif tag in _LINE_TAGS:
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(1)
+            self._emit_block_sep(1)
         elif tag == "a":
             href = dict(attrs).get("href")
             clean_href = href.strip() if href else None
@@ -414,28 +411,15 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
                 self._emit_newline(1)
         elif tag in ("td", "th"):
             self._pop_inline_block("td", "th")
-        elif tag in ("ul", "ol"):
-            self._pop_inline_block("li")
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(2)
-        elif tag in ("tr", "table"):
-            self._pop_inline_block("td", "th")
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(2 if tag == "table" else 1)
-        elif tag in _PARAGRAPH_TAGS:
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(2)
-        elif tag in _LINE_TAGS:
-            if self._inline_block_stack:
-                self._emit_inline_sep()
-            else:
-                self._emit_newline(1)
+        else:
+            if tag in ("ul", "ol"):
+                self._pop_inline_block("li")
+            elif tag in ("tr", "table"):
+                self._pop_inline_block("td", "th")
+            if tag in _PARAGRAPH_TAGS:
+                self._emit_block_sep(2)
+            elif tag in _LINE_TAGS:
+                self._emit_block_sep(1)
 
     def handle_data(self, data: str) -> None:
         if self._skip_stack:
