@@ -364,10 +364,12 @@ def test_strip_html_drops_non_text_elements_and_keeps_structure() -> None:
     assert "javascript:" not in out
     assert "https://example.com/icon" not in out
     assert out.startswith("# Frontier Report\n\n## Astronomy")
-    assert "Read [the paper](https://example.com/paper) now." in out
+    assert "Read [the paper](https://example.com/paper)\xa0now." in out or (
+        "Read [the paper](https://example.com/paper) now." in out
+    )
     assert "- First item\n- Second item" in out
-    assert "A | B\n1 | 2" in out
-    assert "  def f():\n      return 1" in out
+    assert "| A | B |\n| --- | --- |\n| 1 | 2 |" in out
+    assert "```\n  def f():\n      return 1\n```" in out
 
 
 def test_strip_html_does_not_duplicate_matching_h1_title() -> None:
@@ -382,15 +384,65 @@ def test_strip_html_preserves_nested_blocks_in_lists_headings_tables_and_pre_lin
     )
     assert sources.strip_html("<h1><div>Hello</div></h1>") == "# Hello"
     assert (
-        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>") == "A | B"
+        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>")
+        == "|  |  |\n| --- | --- |\n| A | B |"
     )
-    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "  #\n  -\n    code"
+    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "```\n  #\n  -\n    code\n```"
     assert sources.strip_html('<h2><svg><path d="M0 0"/></svg></h2><p>Body</p>') == "Body"
-    # Unclosed HTML5 <li> must not suppress paragraph breaks later in the document.
+    # Unclosed HTML5 <li> and stray <li> outside a list keep later paragraph breaks.
     assert (
         sources.strip_html("<ul><li>One<li>Two</ul><p>Para 1</p><p>Para 2</p>")
         == "- One\n- Two\n\nPara 1\n\nPara 2"
     )
+    assert sources.strip_html("<div><li>a</div><p>x</p><p>y</p>") == "- a\n\nx\n\ny"
+
+
+def test_strip_html_preserves_trailing_text_after_nested_list() -> None:
+    # Regression for markdownify's convert_list stripping the nested list's
+    # trailing newline unconditionally, which glued "b" and "after-b".
+    assert (
+        sources.strip_html("<ul><li>a<ul><li>b</li></ul>after-b</li></ul>")
+        == "- a\n  - b\n  after-b"
+    )
+    assert (
+        sources.strip_html("<ol><li>a<ol><li>b</li></ol>after-b</li></ol>")
+        == "1. a\n   1. b\n   after-b"
+    )
+    assert (
+        sources.strip_html(
+            "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n  <li>c</li>\n</ul>"
+        )
+        == "- a\n  - b\n- c"
+    )
+
+
+def test_strip_html_handles_html5_optional_end_tags_without_garbling_or_recursion() -> None:
+    # Unclosed <th>/<td>/<tr> (e.g. WHATWG spec tables, HTML minifiers) must not
+    # nest into one cell.
+    assert (
+        sources.strip_html("<table><tr><th>A<th>B<tr><td>1<td>2</table>")
+        == "| A | B |\n| --- | --- |\n| 1 | 2 |"
+    )
+    # 600 unclosed <p> tags crashed html.parser + markdownify with RecursionError.
+    many_p = "".join(f"<p>para {i}" for i in range(600))
+    out = sources.strip_html(many_p)
+    assert out.startswith("para 0\n\npara 1")
+    assert out.endswith("para 598\n\npara 599")
+    # An inline SVG <title> must not become the document heading when <head> has none.
+    assert sources.strip_html("<svg><title>Menu icon</title></svg><p>Body</p>") == "Body"
+
+
+def test_strip_html_falls_back_on_deeply_nested_html_instead_of_recursion_error() -> None:
+    deep_div = "<div>" * 600 + "deep text" + "</div>" * 600
+    assert sources.strip_html(deep_div) == "deep text"
+
+    unclosed_spans = "".join(f"<span>item {i}" for i in range(600))
+    out = sources.strip_html(unclosed_spans)
+    assert "item 0" in out
+    assert "item 599" in out
+
+    deep_list = "<ul><li>" * 300 + "leaf" + "</li></ul>" * 300
+    assert sources.strip_html(deep_list) == "leaf"
 
 
 def test_max_source_chars_default_and_env_override(monkeypatch) -> None:
