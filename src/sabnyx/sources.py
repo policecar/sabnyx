@@ -357,15 +357,6 @@ class _HTMLTextExtractor(html.parser.HTMLParser):
                 clean_href = None
             self._link_stack.append((clean_href, []))
 
-    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        tag = tag.lower()
-        if self._skip_stack or tag in _SKIP_TAGS:
-            return
-        if tag == "br":
-            self._emit("\n")
-        elif tag == "hr":
-            self._emit_newline(2)
-
     def handle_endtag(self, tag: str) -> None:
         tag = tag.lower()
         if tag in _SKIP_TAGS:

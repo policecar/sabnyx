@@ -244,9 +244,9 @@ _ERROR_BODY_CHARS = 300
 _DEFAULT_RETRIES = 3
 
 # Default output token ceiling (covers thinking + structured JSON on reasoning
-# models). 64,000 matches Anthropic Haiku/Sonnet 4.x's output cap and leaves
-# ~198K input tokens on 256K-context models (e.g. kimi-k2.6). Override with
-# SABNYX_LLM_MAX_TOKENS (e.g. 100000 on models that allow it).
+# models). 64,000 fits every default model's output cap (Haiku 4.5 caps at 64k;
+# Sonnet 4.6 allows 128k) and leaves ~198K input tokens on 256K-context models
+# (e.g. kimi-k2.6). Override with SABNYX_LLM_MAX_TOKENS.
 _DEFAULT_MAX_TOKENS = 64_000
 
 # Per-request HTTP timeout (seconds), sized for long reasoning + extraction
