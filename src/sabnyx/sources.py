@@ -30,8 +30,8 @@ from .schemas import ExtractionDepth
 from .util import slugify
 
 # Cap pathological inputs so extracted text + system prompt + vault indexes +
-# the 64K output budget stay safely inside 200K-256K model context windows
-# (override with SABNYX_MAX_SOURCE_CHARS).
+# the 64K output budget stay safely inside 200K-token context windows
+# (e.g. Haiku 4.5; override with SABNYX_MAX_SOURCE_CHARS).
 MAX_SOURCE_CHARS = 300_000
 
 

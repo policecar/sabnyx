@@ -118,7 +118,7 @@ torch-free, CPU). Override with `SABNYX_EMBED_MODEL` / `HALBOR_EMBED_MODEL`.
 - **Reasoning-model budget.** Kimi's K2/K3 models are reasoning models —
   their thinking tokens are billed against `max_tokens`. Too small a budget is
   exhausted mid-reasoning and returns empty content. `verify` was fixed to use a
-  budget that fits this (every other command already uses the 16k default). If
+  budget that fits this (every other command already uses the 64k default). If
   you see *"model returned empty output … hit max_tokens=N"*, raise the budget.
 - Every command that mutates the vault appends one event to `ops/events.jsonl`.
 - See `README.md` for the full command list and provider matrix.

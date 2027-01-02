@@ -27,7 +27,7 @@ Add `vault/sources/` for retained immutable artifacts:
     (docs/reserved-syntax.md): `<!-- source-id:sabnyx-sources:<file> -->`.
   - Capped at 300k chars per artifact (`sources.MAX_SOURCE_CHARS`, env-overridable
     via `SABNYX_MAX_SOURCE_CHARS`) so extracted text + vault context + the 64k
-    output budget stay inside 200k-256k model context windows. (Amended 2027-01.)
+    output budget stay inside 200k-token context windows (e.g. Haiku 4.5). (Amended 2027-01.)
   - Text only, also inside a fetched or imported HTML page: non-text HTML
     content (`<script>`, `<style>`, `<svg>`, media, comments, and presentation
     markup) is stripped to readable text with headings and links

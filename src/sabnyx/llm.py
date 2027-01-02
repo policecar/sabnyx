@@ -243,12 +243,13 @@ _DEFAULT_RETRIES = 3
 
 # Default output token ceiling (covers thinking + structured JSON on reasoning
 # models). 64,000 fits every default model's output cap (Haiku 4.5 caps at 64k;
-# Sonnet 4.6 allows 128k) and leaves ~198K input tokens on 256K-context models
-# (e.g. kimi-k2.6). Override with SABNYX_LLM_MAX_TOKENS.
+# Sonnet 4.6 allows 128k; Kimi K3 allows up to 1M) while leaving ample input
+# room on 200K-context models (Haiku 4.5). Override with SABNYX_LLM_MAX_TOKENS.
 _DEFAULT_MAX_TOKENS = 64_000
 
 # Per-request HTTP timeout (seconds), sized for long reasoning + extraction
-# passes at the 64K output budget. Override with SABNYX_LLM_TIMEOUT.
+# passes at the 64K output budget. Note: Moonshot enforces a 900s server-side
+# ceiling on non-streaming requests. Override with SABNYX_LLM_TIMEOUT.
 _DEFAULT_TIMEOUT_S = 1200.0
 
 
