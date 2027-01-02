@@ -62,14 +62,13 @@ ROLE_MODELS: dict[str, dict[str, str]] = {
         "deep": "",
     },
     "moonshot": {
-        # Moonshot / Kimi (OpenAI-compatible). All three roles use the sharp
-        # K2 family — the older moonshot-v1 models follow structured-output
-        # instructions poorly. All three default to K2.6: Moonshot retired
-        # kimi-k2.5 (the earlier fast/standard default), and a retired id is
-        # answered 404. Override any with SABNYX_MODEL_FAST/_STANDARD/_DEEP.
-        "fast": "kimi-k2.6",
-        "standard": "kimi-k2.6",
-        "deep": "kimi-k2.6",
+        # Moonshot / Kimi (OpenAI-compatible). Moonshot retired kimi-k2.5 and
+        # kimi-k2.6 (retired ids are answered 404). fast/standard use the
+        # workhorse kimi-k3.2-flash; deep gets flagship kimi-k3.1-pro. Override
+        # any with SABNYX_MODEL_FAST/_STANDARD/_DEEP.
+        "fast": "kimi-k3.2-flash",
+        "standard": "kimi-k3.2-flash",
+        "deep": "kimi-k3.1-pro",
     },
 }
 

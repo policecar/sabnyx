@@ -20,10 +20,10 @@ def test_moonshot_is_a_known_provider(monkeypatch):
 def test_moonshot_role_defaults(monkeypatch):
     for var in ("SABNYX_MODEL_FAST", "SABNYX_MODEL_STANDARD", "SABNYX_MODEL_DEEP"):
         monkeypatch.delenv(var, raising=False)
-    # kimi-k2.5 was retired by Moonshot; a retired id is answered 404.
-    assert llm.model_for("fast", "moonshot") == "kimi-k2.6"
-    assert llm.model_for("standard", "moonshot") == "kimi-k2.6"
-    assert llm.model_for("deep", "moonshot") == "kimi-k2.6"
+    # kimi-k2.5 and kimi-k2.6 were retired by Moonshot; retired ids answer 404.
+    assert llm.model_for("fast", "moonshot") == "kimi-k3.2-flash"
+    assert llm.model_for("standard", "moonshot") == "kimi-k3.2-flash"
+    assert llm.model_for("deep", "moonshot") == "kimi-k3.1-pro"
 
 
 def test_moonshot_model_override(monkeypatch):
@@ -51,7 +51,7 @@ def test_moonshot_api_key_missing_is_friendly(monkeypatch):
 
 def test_moonshot_body_uses_json_object_mode():
     b = llm.openai_body(
-        model="kimi-k2.6",
+        model="kimi-k3.2-flash",
         task_system="t",
         user="u",
         output_format=IngestChangeset,
@@ -110,7 +110,7 @@ def _call(monkeypatch, payload: dict, *, max_tokens: int = 2048):
     monkeypatch.setattr(httpx, "post", lambda *a, **k: _FakeResp(payload))
     return llm._call_openai_compatible(
         prov="moonshot",
-        model="kimi-k2.6",
+        model="kimi-k3.2-flash",
         task_system="t",
         user="u",
         output_format=HealthProbe,
@@ -158,7 +158,7 @@ def _seq_call(monkeypatch, payloads: list[dict], *, max_tokens: int = 2048):
     monkeypatch.setattr(httpx, "post", fake_post)
     result = llm._call_openai_compatible(
         prov="moonshot",
-        model="kimi-k2.6",
+        model="kimi-k3.2-flash",
         task_system="t",
         user="u",
         output_format=HealthProbe,

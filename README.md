@@ -184,7 +184,7 @@ indirection: **role → model → provider** (ADR-0006). Call sites name a *role
 
 | Provider (`SABNYX_LLM_PROVIDER`) | Auth | Notes |
 |---|---|---|
-| `moonshot` | `MOONSHOT_API_KEY` | Kimi. Default for all three roles: `kimi-k2.6` |
+| `moonshot` | `MOONSHOT_API_KEY` | Kimi. Defaults: fast/standard `kimi-k3.2-flash`, deep `kimi-k3.1-pro` |
 | `anthropic` (default) | `ANTHROPIC_API_KEY` | native SDK, prompt caching, adaptive thinking |
 | `openrouter` | `OPENROUTER_API_KEY` | any model OpenRouter serves |
 | `openai-compatible` | `SABNYX_LLM_API_KEY` + `SABNYX_LLM_BASE_URL` | ollama, vLLM, a proxy, … |
