@@ -400,4 +400,5 @@ def test_max_source_chars_default_and_env_override(monkeypatch) -> None:
     assert sources.max_source_chars() == 150_000
     for bad in ("nope", "0", "-5"):
         monkeypatch.setenv("SABNYX_MAX_SOURCE_CHARS", bad)
-        assert sources.max_source_chars() == sources.MAX_SOURCE_CHARS
+        with pytest.raises(ValueError, match="SABNYX_MAX_SOURCE_CHARS"):
+            sources.max_source_chars()

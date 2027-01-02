@@ -28,7 +28,6 @@ from __future__ import annotations
 import contextlib
 import contextvars
 import json
-import math
 import os
 import re
 import time
@@ -38,7 +37,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from . import ledger
+from . import config, ledger
 from .paths import ROOT
 from .schemas import ExtractionDepth, ModelRole
 
@@ -256,26 +255,12 @@ _DEFAULT_TIMEOUT_S = 1200.0
 
 def _default_max_tokens() -> int:
     """Output token ceiling from SABNYX_LLM_MAX_TOKENS (default 64,000)."""
-    raw = os.environ.get("SABNYX_LLM_MAX_TOKENS", "").strip()
-    if not raw:
-        return _DEFAULT_MAX_TOKENS
-    try:
-        value = int(raw)
-    except ValueError:
-        return _DEFAULT_MAX_TOKENS
-    return value if value > 0 else _DEFAULT_MAX_TOKENS
+    return config._int_env("SABNYX_LLM_MAX_TOKENS", _DEFAULT_MAX_TOKENS, minimum=1)
 
 
 def _llm_timeout() -> float:
     """HTTP request timeout (seconds) from SABNYX_LLM_TIMEOUT (default 1200s)."""
-    raw = os.environ.get("SABNYX_LLM_TIMEOUT", "").strip()
-    if not raw:
-        return _DEFAULT_TIMEOUT_S
-    try:
-        value = float(raw)
-    except ValueError:
-        return _DEFAULT_TIMEOUT_S
-    return value if math.isfinite(value) and value > 0 else _DEFAULT_TIMEOUT_S
+    return config._float_env("SABNYX_LLM_TIMEOUT", _DEFAULT_TIMEOUT_S, positive=True)
 
 
 def _http_timeout():

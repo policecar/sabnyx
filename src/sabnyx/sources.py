@@ -24,7 +24,7 @@ import urllib.request
 from collections.abc import Iterator
 from pathlib import Path
 
-from . import ledger
+from . import config, ledger
 from .paths import DATA_ROOT, SOURCES, ensure_tree
 from .schemas import ExtractionDepth
 from .util import slugify
@@ -37,14 +37,7 @@ MAX_SOURCE_CHARS = 300_000
 
 def max_source_chars() -> int:
     """Active source character cap: SABNYX_MAX_SOURCE_CHARS or MAX_SOURCE_CHARS."""
-    raw = os.environ.get("SABNYX_MAX_SOURCE_CHARS", "").strip()
-    if not raw:
-        return MAX_SOURCE_CHARS
-    try:
-        value = int(raw)
-    except ValueError:
-        return MAX_SOURCE_CHARS
-    return value if value > 0 else MAX_SOURCE_CHARS
+    return config._int_env("SABNYX_MAX_SOURCE_CHARS", MAX_SOURCE_CHARS, minimum=1)
 
 
 # Hard byte cap on a fetched body: bound memory before we ever decode/truncate

@@ -207,15 +207,18 @@ def test_parse_structured_default_max_tokens_and_env_override(tmp_vault, monkeyp
     assert _FakeAnthropic.last_timeout.connect == 3.0
 
 
-def test_max_tokens_and_timeout_invalid_env_fall_back(monkeypatch):
+def test_max_tokens_and_timeout_invalid_env_raise(monkeypatch):
     for bad in ("abc", "0", "-10"):
         monkeypatch.setenv("SABNYX_LLM_MAX_TOKENS", bad)
-        assert llm._default_max_tokens() == llm._DEFAULT_MAX_TOKENS
+        with pytest.raises(ValueError, match="SABNYX_LLM_MAX_TOKENS"):
+            llm._default_max_tokens()
         monkeypatch.setenv("SABNYX_LLM_TIMEOUT", bad)
-        assert llm._llm_timeout() == llm._DEFAULT_TIMEOUT_S
+        with pytest.raises(ValueError, match="SABNYX_LLM_TIMEOUT"):
+            llm._llm_timeout()
     for non_finite in ("inf", "infinity", "-inf", "nan", "1e309"):
         monkeypatch.setenv("SABNYX_LLM_TIMEOUT", non_finite)
-        assert llm._llm_timeout() == llm._DEFAULT_TIMEOUT_S
+        with pytest.raises(ValueError, match="SABNYX_LLM_TIMEOUT"):
+            llm._llm_timeout()
 
 
 def _install_flaky_anthropic(monkeypatch, first_exc: Exception, ok_text: str):

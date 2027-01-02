@@ -12,6 +12,7 @@ environment that injects its own credentials.
 
 from __future__ import annotations
 
+import math
 import os
 from pathlib import Path
 
@@ -82,6 +83,22 @@ def _int_env(name: str, default: int, *, minimum: int | None = None) -> int:
         raise ValueError(f"{name}={raw!r}: must be an integer{suffix}") from None
     if minimum is not None and value < minimum:
         raise ValueError(f"{name}={raw!r}: must be an integer >= {minimum}")
+    return value
+
+
+def _float_env(name: str, default: float, *, positive: bool = False) -> float:
+    """Read a finite float env var, failing loud on an invalid value."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        suffix = " > 0" if positive else ""
+        raise ValueError(f"{name}={raw!r}: must be a finite number{suffix}") from None
+    if not math.isfinite(value) or (positive and value <= 0):
+        suffix = " > 0" if positive else ""
+        raise ValueError(f"{name}={raw!r}: must be a finite number{suffix}")
     return value
 
 
