@@ -22,14 +22,18 @@ Message routing (predictable, no LLM):
 from __future__ import annotations
 
 import io
+import json
 import re
 import time
+import urllib.error
+from typing import Any
 
 import click
+import httpx
 from rich.console import Console
 from rich.markup import escape
 
-from .. import ledger, services, sources, spend
+from .. import ledger, llm, services, sources, spend
 from ..adapters import telegram
 from ..config import ingress_max_calls, ingress_window_minutes
 from ..paths import ensure_tree
@@ -42,6 +46,78 @@ _URL_RE = re.compile(r"^https?://\S+$")
 # Matches /start or /help with an optional @botname suffix and/or a trailing argument.
 # Examples: /start, /help, /start@your-bot, /start somedeeplink, /help@your-bot
 _GREET_RE = re.compile(r"^/(start|help)(@\S+)?(\s.*)?$", re.IGNORECASE)
+# Allowlist for provider error codes surfaced in chat (e.g. "resource_not_found_error").
+_SAFE_ERROR_CODE_RE = re.compile(r"^[a-z0-9_.-]{1,48}$")
+
+
+def _extract_error_type(body: Any) -> str | None:
+    """Return a short machine error code/type from a provider JSON body, or None."""
+    if isinstance(body, str):
+        try:
+            body = json.loads(body)
+        except ValueError:
+            return None
+    if isinstance(body, dict):
+        err = body.get("error")
+        if isinstance(err, dict):
+            code = err.get("type") or err.get("code")
+            if isinstance(code, str) and _SAFE_ERROR_CODE_RE.fullmatch(code):
+                return code
+    return None
+
+
+def _fetch_error_hint(exc: BaseException) -> str:
+    """Safe, short reason for a URL fetch failure (never echoes raw paths/IPs)."""
+    cause = exc.__cause__ or exc
+    if isinstance(cause, urllib.error.HTTPError):
+        return f"HTTP {cause.code}"
+    if isinstance(cause, TimeoutError) or (
+        isinstance(cause, urllib.error.URLError) and isinstance(cause.reason, TimeoutError)
+    ):
+        return "timed out"
+    if isinstance(cause, ValueError):
+        msg = str(cause)
+        if msg.startswith("not a text response"):
+            return "not a text response"
+        if "body is binary" in msg:
+            return "binary content"
+        if msg.startswith("could not resolve host"):
+            return "DNS lookup failed"
+        if "internal/reserved" in msg or "non-http(s)" in msg:
+            return "blocked URL"
+    return ""
+
+
+def _handler_error_hint(exc: BaseException) -> str:
+    """Safe, short reason for a handler/LLM failure (never echoes paths/secrets)."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        err_type = _extract_error_type(exc.response.text)
+        return f"provider HTTP {status} ({err_type})" if err_type else f"provider HTTP {status}"
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "LLM request timed out"
+    if isinstance(exc, httpx.HTTPError):
+        return "LLM connection error"
+    if isinstance(exc, llm.StructuredOutputError):
+        if "hit max_tokens=" in str(exc):
+            return "model hit max_tokens before emitting output"
+        return "model output failed validation"
+    if isinstance(exc, llm.LLMBudgetError):
+        return "LLM call budget exceeded"
+    # Check Anthropic SDK errors lazily so non-Anthropic runs pay no import cost.
+    if type(exc).__module__.startswith("anthropic"):
+        import anthropic
+
+        if isinstance(exc, anthropic.APIStatusError):
+            err_type = _extract_error_type(exc.body)
+            status = exc.status_code
+            return f"provider HTTP {status} ({err_type})" if err_type else f"provider HTTP {status}"
+        if isinstance(exc, anthropic.APITimeoutError):
+            return "LLM request timed out"
+        if isinstance(exc, anthropic.APIConnectionError):
+            return "LLM connection error"
+    return ""
+
 
 _GREETING = (
     "👋 sabnyx — your vault over Telegram.\n"
@@ -157,7 +233,8 @@ def handle(env: NormalizedEnvelope) -> str:
                 subject=f"telegram:{env.source_id}",
                 payload={"error": str(e), "action": "ingest_url"},
             )
-            return "couldn't fetch that URL."
+            hint = _fetch_error_hint(e)
+            return f"couldn't fetch that URL ({hint})." if hint else "couldn't fetch that URL."
         if not body.strip():
             return "that URL had no readable text."
         title, source_kind, source_url = arg, "web", arg
@@ -238,9 +315,12 @@ def _dispatch_batch(updates: list[dict], trusted: set[str]) -> int:
         try:
             reply = handle(env)
         except Exception as e:  # noqa: BLE001 — never let one message kill the loop
-            # Generic reply only — exception text (paths, provider errors) goes
-            # to the ledger, never to the chat (mirrors serve_http's 500 path).
-            reply = "sorry, that failed. (logged)"
+            # Safe classified hint only — raw exception text (paths, keys, etc.)
+            # goes to the ledger, never to the chat.
+            hint = _handler_error_hint(e)
+            reply = (
+                f"sorry, that failed: {hint}. (logged)" if hint else "sorry, that failed. (logged)"
+            )
             ledger.append_event(
                 plane="event",
                 kind="wire.errored",
