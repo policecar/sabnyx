@@ -12,6 +12,8 @@ dependencies = [
     "click>=8.1",
     "rich>=13.7",
     "anthropic>=0.109.1",
+    "beautifulsoup4>=4.15.0",
+    "markdownify>=1.2.4",
 ]
 
 [project.optional-dependencies]

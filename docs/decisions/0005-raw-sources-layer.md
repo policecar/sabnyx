@@ -30,7 +30,7 @@ Add `vault/sources/` for retained immutable artifacts:
     output budget stay inside 200k-256k model context windows. (Amended 2027-01.)
   - Text only, also inside a fetched or imported HTML page: non-text HTML
     content (`<script>`, `<style>`, `<svg>`, media, comments, and presentation
-    markup) is stripped to readable text with headings and links
+    markup) is stripped to readable Markdown via BeautifulSoup + markdownify
     (`sources.strip_html`), and any remaining embedded base64 `data:` URI
     payload is replaced by a length marker (`sources.strip_data_uris`) before
     the cap is applied. Non-HTML text responses are stored as served (modulo

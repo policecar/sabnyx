@@ -364,10 +364,12 @@ def test_strip_html_drops_non_text_elements_and_keeps_structure() -> None:
     assert "javascript:" not in out
     assert "https://example.com/icon" not in out
     assert out.startswith("# Frontier Report\n\n## Astronomy")
-    assert "Read [the paper](https://example.com/paper) now." in out
+    assert "Read [the paper](https://example.com/paper)\xa0now." in out or (
+        "Read [the paper](https://example.com/paper) now." in out
+    )
     assert "- First item\n- Second item" in out
-    assert "A | B\n1 | 2" in out
-    assert "  def f():\n      return 1" in out
+    assert "| A | B |\n| --- | --- |\n| 1 | 2 |" in out
+    assert "```\n  def f():\n      return 1\n```" in out
 
 
 def test_strip_html_does_not_duplicate_matching_h1_title() -> None:
@@ -382,14 +384,35 @@ def test_strip_html_preserves_nested_blocks_in_lists_headings_tables_and_pre_lin
     )
     assert sources.strip_html("<h1><div>Hello</div></h1>") == "# Hello"
     assert (
-        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>") == "A | B"
+        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>")
+        == "|  |  |\n| --- | --- |\n| A | B |"
     )
-    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "  #\n  -\n    code"
+    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "```\n  #\n  -\n    code\n```"
     assert sources.strip_html('<h2><svg><path d="M0 0"/></svg></h2><p>Body</p>') == "Body"
-    # Unclosed HTML5 <li> must not suppress paragraph breaks later in the document.
+    # Unclosed HTML5 <li> and stray <li> outside a list keep later paragraph breaks.
     assert (
         sources.strip_html("<ul><li>One<li>Two</ul><p>Para 1</p><p>Para 2</p>")
         == "- One\n- Two\n\nPara 1\n\nPara 2"
+    )
+    assert sources.strip_html("<div><li>a</div><p>x</p><p>y</p>") == "- a\n\nx\n\ny"
+
+
+def test_strip_html_preserves_trailing_text_after_nested_list() -> None:
+    # Regression for markdownify's convert_list stripping the nested list's
+    # trailing newline unconditionally, which glued "b" and "after-b".
+    assert (
+        sources.strip_html("<ul><li>a<ul><li>b</li></ul>after-b</li></ul>")
+        == "- a\n  - b\n  after-b"
+    )
+    assert (
+        sources.strip_html("<ol><li>a<ol><li>b</li></ol>after-b</li></ol>")
+        == "1. a\n   1. b\n   after-b"
+    )
+    assert (
+        sources.strip_html(
+            "<ul>\n  <li>a\n    <ul>\n      <li>b</li>\n    </ul>\n  </li>\n  <li>c</li>\n</ul>"
+        )
+        == "- a\n  - b\n- c"
     )
 
 
