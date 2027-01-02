@@ -242,20 +242,16 @@ class _HTMLMarkdownConverter(MarkdownConverter):
 
 def strip_html(html_text: str) -> str:
     """Strip non-text HTML content (scripts, styles, SVGs, media, comments,
-    presentation markup) via BeautifulSoup + markdownify and return clean
-    Markdown text with headings, lists, tables, and links."""
-    soup = BeautifulSoup(html_text, "html.parser")
-    title = " ".join(soup.title.get_text(" ").split()) if soup.title else ""
+    presentation markup) via BeautifulSoup (lxml) + markdownify and return
+    clean Markdown text with headings, lists, tables, and links."""
+    soup = BeautifulSoup(html_text, "lxml")
+    head_title = soup.head.title if soup.head else None
+    title = " ".join(head_title.get_text(" ").split()) if head_title else ""
     for tag in soup(_DROP_HTML_TAGS):
         tag.decompose()
     for heading in soup(("h1", "h2", "h3", "h4", "h5", "h6")):
         if not heading.get_text(strip=True):
             heading.decompose()
-    # html.parser nests unclosed HTML5 <li> siblings inside the preceding <li>;
-    # hoist them back to siblings so bullets stay at the right level.
-    for li in soup.find_all("li"):
-        if li.parent is not None and li.parent.name == "li":
-            li.parent.insert_after(li)
     for a in soup.find_all("a", href=True):
         href = str(a["href"]).strip().lower()
         if href.startswith(("javascript:", "data:", "#")):

@@ -416,6 +416,22 @@ def test_strip_html_preserves_trailing_text_after_nested_list() -> None:
     )
 
 
+def test_strip_html_handles_html5_optional_end_tags_without_garbling_or_recursion() -> None:
+    # Unclosed <th>/<td>/<tr> (e.g. WHATWG spec tables, HTML minifiers) must not
+    # nest into one cell.
+    assert (
+        sources.strip_html("<table><tr><th>A<th>B<tr><td>1<td>2</table>")
+        == "| A | B |\n| --- | --- |\n| 1 | 2 |"
+    )
+    # 600 unclosed <p> tags crashed html.parser + markdownify with RecursionError.
+    many_p = "".join(f"<p>para {i}" for i in range(600))
+    out = sources.strip_html(many_p)
+    assert out.startswith("para 0\n\npara 1")
+    assert out.endswith("para 598\n\npara 599")
+    # An inline SVG <title> must not become the document heading when <head> has none.
+    assert sources.strip_html("<svg><title>Menu icon</title></svg><p>Body</p>") == "Body"
+
+
 def test_max_source_chars_default_and_env_override(monkeypatch) -> None:
     monkeypatch.delenv("SABNYX_MAX_SOURCE_CHARS", raising=False)
     assert sources.max_source_chars() == 300_000
