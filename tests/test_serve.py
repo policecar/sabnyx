@@ -744,3 +744,96 @@ def test_serve_once_with_a_rejected_token_exits_2(tmp_vault, monkeypatch):
 
     assert result.exit_code == 2
     assert "the bot token was rejected" in result.output
+
+
+def test_dispatch_surfaces_safe_provider_error_hint(tmp_vault, monkeypatch):
+    import httpx
+
+    from sabnyx.commands import serve
+
+    sent: list[str] = []
+    monkeypatch.setattr(telegram, "send_message", lambda chat, text: sent.append(text))
+
+    req = httpx.Request("POST", "https://api.moonshot.ai/v1/chat/completions")
+    resp = httpx.Response(
+        404,
+        request=req,
+        text='{"error":{"message":"Not found the model kimi-k2.6 sk-secret","type":"resource_not_found_error"}}',
+    )
+
+    def boom(env):
+        raise httpx.HTTPStatusError("404", request=req, response=resp)
+
+    monkeypatch.setattr(serve, "handle", boom)
+    serve._dispatch_batch([_update(1, "hello")], {"555"})
+
+    assert sent == ["sorry, that failed: provider HTTP 404 (resource_not_found_error). (logged)"]
+    assert "sk-secret" not in sent[0]
+
+
+def test_dispatch_surfaces_timeout_and_anthropic_error_hints(tmp_vault, monkeypatch):
+    import anthropic
+    import httpx
+
+    from sabnyx import llm
+    from sabnyx.commands import serve
+
+    req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+    cases = [
+        (
+            httpx.ReadTimeout("timed out"),
+            "sorry, that failed: LLM request timed out. (logged)",
+        ),
+        (
+            anthropic.APIStatusError(
+                "overloaded",
+                response=httpx.Response(529, request=req),
+                body={"type": "error", "error": {"type": "overloaded_error"}},
+            ),
+            "sorry, that failed: provider HTTP 529 (overloaded_error). (logged)",
+        ),
+        (
+            llm.StructuredOutputError("hit max_tokens=2048 before emitting content"),
+            "sorry, that failed: model hit max_tokens before emitting output. (logged)",
+        ),
+    ]
+    for exc, expected in cases:
+        sent: list[str] = []
+        monkeypatch.setattr(telegram, "send_message", lambda chat, text, _s=sent: _s.append(text))
+        monkeypatch.setattr(serve, "handle", lambda env, _e=exc: (_ for _ in ()).throw(_e))
+        serve._dispatch_batch([_update(1, "hello")], {"555"})
+        assert sent == [expected]
+
+
+def test_fetch_failure_surfaces_safe_http_and_content_hints(tmp_vault, monkeypatch):
+    import email.message
+    import urllib.error
+
+    from sabnyx.commands import serve
+
+    cases: list[tuple[Exception, str]] = [
+        (
+            urllib.error.HTTPError(
+                "https://example.com/a", 403, "Forbidden", email.message.Message(), None
+            ),
+            "couldn't fetch that URL (HTTP 403).",
+        ),
+        (
+            ValueError("not a text response (application/pdf); sources are text only"),
+            "couldn't fetch that URL (not a text response).",
+        ),
+        (
+            TimeoutError("timed out"),
+            "couldn't fetch that URL (timed out).",
+        ),
+    ]
+    for cause, expected in cases:
+        sent: list[str] = []
+        monkeypatch.setattr(telegram, "send_message", lambda chat, text, _s=sent: _s.append(text))
+
+        def boom(url, _c=cause):
+            raise RuntimeError(f"could not fetch {url}: {_c}") from _c
+
+        monkeypatch.setattr(serve, "telegram_fetch", boom)
+        serve._dispatch_batch([_update(1, "https://example.com/a")], {"555"})
+        assert sent == [expected]
