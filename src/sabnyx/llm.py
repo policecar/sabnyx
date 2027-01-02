@@ -19,6 +19,8 @@ Configuration (env vars):
     SABNYX_LLM_API_KEY    key for openai-compatible endpoints
                           (OPENROUTER_API_KEY also honored for openrouter)
     SABNYX_MODEL_FAST / _STANDARD / _DEEP   per-role model id override
+    SABNYX_LLM_MAX_TOKENS                   output token budget (default 64000)
+    SABNYX_LLM_TIMEOUT                      HTTP request timeout in seconds (default 1200)
 """
 
 from __future__ import annotations
@@ -35,7 +37,7 @@ from typing import TypeVar
 
 from pydantic import BaseModel, ValidationError
 
-from . import ledger
+from . import config, ledger
 from .paths import ROOT
 from .schemas import ExtractionDepth, ModelRole
 
@@ -231,10 +233,56 @@ def _charge_budget(purpose: str) -> None:
 
 # Provider statuses worth retrying: rate limit, transient 5xx, Anthropic 529.
 _RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 529})
+# Mid-stream Anthropic SSE `event: error` types arrive over an HTTP 200 stream
+# (APIStatusError with status_code=200); retry the transient ones.
+_RETRYABLE_SSE_ERROR_TYPES = frozenset({"overloaded_error", "api_error"})
 # How much of a provider's error body goes into the exception text (and from
 # there into the ledger, which keeps the first 500 characters of a reason).
 _ERROR_BODY_CHARS = 300
 _DEFAULT_RETRIES = 3
+
+# Default output token ceiling (covers thinking + structured JSON on reasoning
+# models). 64,000 fits every default model's output cap (Haiku 4.5 caps at 64k;
+# Sonnet 4.6 allows 128k; Kimi K3 allows up to 1M) while leaving ample input
+# room on 200K-context models (Haiku 4.5). Override with SABNYX_LLM_MAX_TOKENS.
+_DEFAULT_MAX_TOKENS = 64_000
+
+# Per-request HTTP timeout (seconds), sized for long reasoning + extraction
+# passes at the 64K output budget. Note: Moonshot enforces a 900s server-side
+# ceiling on non-streaming requests. Override with SABNYX_LLM_TIMEOUT.
+_DEFAULT_TIMEOUT_S = 1200.0
+
+
+def _default_max_tokens() -> int:
+    """Output token ceiling from SABNYX_LLM_MAX_TOKENS (default 64,000)."""
+    return config._int_env("SABNYX_LLM_MAX_TOKENS", _DEFAULT_MAX_TOKENS, minimum=1)
+
+
+def _llm_timeout() -> float:
+    """HTTP request timeout (seconds) from SABNYX_LLM_TIMEOUT (default 1200s)."""
+    return config._float_env("SABNYX_LLM_TIMEOUT", _DEFAULT_TIMEOUT_S, positive=True)
+
+
+def _http_timeout():
+    """Shared httpx.Timeout for all LLM backends: bounded connect timeout,
+    never exceeding the configured read timeout."""
+    import httpx
+
+    t = _llm_timeout()
+    return httpx.Timeout(t, connect=min(10.0, t))
+
+
+def _is_retryable_anthropic_status(err: object) -> bool:
+    """True for retryable HTTP statuses and transient mid-stream SSE errors."""
+    status = getattr(err, "status_code", None)
+    if status in _RETRYABLE_STATUS:
+        return True
+    if status == 200:
+        body = getattr(err, "body", None)
+        err_obj = body.get("error") if isinstance(body, dict) else None
+        if isinstance(err_obj, dict) and err_obj.get("type") in _RETRYABLE_SSE_ERROR_TYPES:
+            return True
+    return False
 
 
 def _max_retries() -> int:
@@ -285,7 +333,7 @@ def parse_structured(
     role: ModelRole,
     actor: str,
     purpose: str,
-    max_tokens: int = 16000,
+    max_tokens: int | None = None,
 ) -> T:
     """One structured LLM call: contract + task system, user content,
     pydantic-validated output. Emits intent + action ledger events.
@@ -293,6 +341,7 @@ def parse_structured(
     """
     prov = provider()
     model = model_for(role, prov)
+    resolved_max_tokens = _default_max_tokens() if max_tokens is None else max_tokens
     # Charge the run budget before doing (or ledgering) anything: a refused call
     # is not an llm.requested.
     _charge_budget(purpose)
@@ -320,7 +369,7 @@ def parse_structured(
                 task_system=task_system,
                 user=user,
                 output_format=output_format,
-                max_tokens=max_tokens,
+                max_tokens=resolved_max_tokens,
                 purpose=purpose,
             )
         else:
@@ -330,7 +379,7 @@ def parse_structured(
                 task_system=task_system,
                 user=user,
                 output_format=output_format,
-                max_tokens=max_tokens,
+                max_tokens=resolved_max_tokens,
                 purpose=purpose,
             )
     except Exception as e:
@@ -415,18 +464,19 @@ def _call_anthropic(
     """Native Anthropic API: structured outputs, prompt caching on the stable
     contract block, adaptive thinking.
 
-    Uses messages.create + output_config rather than messages.parse: the SDK's
+    Uses messages.stream + output_config rather than messages.parse: the SDK's
     parse validates the output itself and raises a bare ValidationError that
     discards the raw text, which killed StructuredOutputError-based salvage on
     the default provider. We send the same strict schema the SDK would, then
     validate here so a failure carries raw_content."""
     import anthropic
+    import httpx
 
     # The SDK's own strict-schema transform — exactly what messages.parse sends.
     # Private path, but the SDK is pinned and test_llm_boundary pins the import.
     from anthropic.lib._parse._transform import transform_schema
 
-    client = anthropic.Anthropic()
+    client = anthropic.Anthropic(timeout=_http_timeout())
     params = anthropic_params(
         model=model,
         role=role,
@@ -445,20 +495,29 @@ def _call_anthropic(
     retries = _max_retries()
     for attempt in range(retries + 1):
         try:
-            response = client.messages.create(**params)
+            # Stream under the hood and collect the final Message: the Anthropic
+            # SDK refuses non-streaming messages.create() above ~21k max_tokens
+            # (10-minute guard), and streaming avoids idle-connection timeouts.
+            with client.messages.stream(**params) as stream:
+                response = stream.get_final_message()
             break
         except anthropic.APIStatusError as e:
-            # RateLimitError (429) and InternalServerError (5xx) subclass this.
-            if attempt >= retries or e.status_code not in _RETRYABLE_STATUS:
+            # RateLimitError (429), InternalServerError (5xx), and mid-stream
+            # SSE overloaded_error/api_error events (status_code=200).
+            if attempt >= retries or not _is_retryable_anthropic_status(e):
                 raise
             time.sleep(_backoff_seconds(attempt))
-        except anthropic.APIConnectionError:
-            # Network blip / timeout (APITimeoutError subclasses this).
+        except (anthropic.APIConnectionError, httpx.HTTPError):
+            # Initial connection/timeout errors raise APIConnectionError;
+            # mid-stream timeouts/resets escape get_final_message() as raw
+            # httpx.HTTPError (ReadTimeout, RemoteProtocolError, ReadError).
             if attempt >= retries:
                 raise
             time.sleep(_backoff_seconds(attempt))
 
-    raw = "".join(b.text for b in response.content if getattr(b, "type", None) == "text")
+    raw = "".join(
+        getattr(b, "text", "") for b in response.content if getattr(b, "type", None) == "text"
+    )
     if response.stop_reason == "refusal":
         raise StructuredOutputError(
             f"model declined the request ({purpose})",
@@ -620,14 +679,17 @@ def _call_openai_compatible(
 
     def _post(b: dict) -> dict:
         retries = _max_retries()
+        timeout = _http_timeout()
         r = None
         for attempt in range(retries + 1):
-            r = httpx.post(f"{base_url}/chat/completions", json=b, headers=headers, timeout=300)
+            r = httpx.post(f"{base_url}/chat/completions", json=b, headers=headers, timeout=timeout)
             if r.status_code == 400 and "response_format" in r.text:
                 # model doesn't support json_schema response_format; the schema is
                 # already in the prompt, so retry without the parameter
                 b.pop("response_format", None)
-                r = httpx.post(f"{base_url}/chat/completions", json=b, headers=headers, timeout=300)
+                r = httpx.post(
+                    f"{base_url}/chat/completions", json=b, headers=headers, timeout=timeout
+                )
             if r.status_code in _RETRYABLE_STATUS and attempt < retries:
                 # transient: rate limit / 5xx — back off and retry
                 time.sleep(_backoff_seconds(attempt))

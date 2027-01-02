@@ -25,13 +25,16 @@ Add `vault/sources/` for retained immutable artifacts:
     (`<!-- source-url: ... -->`) and the ledger `source.captured` event.
   - Knowledge files reference their source via the reserved syntax
     (docs/reserved-syntax.md): `<!-- source-id:sabnyx-sources:<file> -->`.
-  - Capped at 600k chars per artifact (defensive; well under context).
-  - Text only, also inside a fetched page: the payload of an embedded
-    base64 `data:` URI (an inlined image or font) is replaced by a marker
-    that records its length, before the cap is applied
-    (`sources.strip_data_uris`). Otherwise the cap falls inside the first
-    images of an image-heavy page and most of its text is lost. Apart from
-    that, a fetched body is stored as served. (Amended 2026-12.)
+  - Capped at 300k chars per artifact (`sources.MAX_SOURCE_CHARS`, env-overridable
+    via `SABNYX_MAX_SOURCE_CHARS`) so extracted text + vault context + the 64k
+    output budget stay inside 200k-token context windows (e.g. Haiku 4.5). (Amended 2027-01.)
+  - Text only, also inside a fetched or imported HTML page: non-text HTML
+    content (`<script>`, `<style>`, `<svg>`, media, comments, and presentation
+    markup) is stripped to readable text with headings and links
+    (`sources.strip_html`), and any remaining embedded base64 `data:` URI
+    payload is replaced by a length marker (`sources.strip_data_uris`) before
+    the cap is applied. Non-HTML text responses are stored as served (modulo
+    `strip_data_uris`). (Amended 2026-12, 2027-01.)
 
 `ingest` captures every source here before extraction. Nothing else
 writes to the directory.

@@ -704,3 +704,23 @@ def test_ingest_url_fetch_failure_is_a_message_not_a_traceback(tmp_vault, monkey
     assert "not a text response (application/pdf)" in result.output
     assert not calls
     assert not list(tmp_vault["SOURCES"].glob("*.md"))
+
+
+def test_ingest_local_html_file_strips_non_text_content(tmp_vault, monkeypatch, tmp_path):
+    from sabnyx.commands import ingest
+
+    seen = _ingest_stub(monkeypatch)
+    page = tmp_path / "saved-article.html"
+    page.write_text(
+        "<html><head><title>Saved</title><style>body{}</style></head>"
+        "<body><svg><path d='M0 0'/></svg><p>Core claim.</p></body></html>",
+        encoding="utf-8",
+    )
+
+    result = CliRunner().invoke(ingest.ingest_cmd, [str(page), "--yes"])
+
+    assert result.exit_code == 0, result.output
+    stored = (tmp_vault["SOURCES"] / "saved-article.md").read_text(encoding="utf-8")
+    assert stored == "# Saved\n\nCore claim."
+    assert "M0 0" not in seen[0]
+    assert "Core claim." in seen[0]

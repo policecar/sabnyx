@@ -235,6 +235,8 @@ def handle(env: NormalizedEnvelope) -> str:
             )
             hint = _fetch_error_hint(e)
             return f"couldn't fetch that URL ({hint})." if hint else "couldn't fetch that URL."
+        if not body.strip():
+            return "that URL had no readable text."
         title, source_kind, source_url = arg, "web", arg
     else:
         if not arg:

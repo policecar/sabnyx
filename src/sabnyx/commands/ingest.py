@@ -93,6 +93,8 @@ def ingest_cmd(
             )
             sys.exit(1)
         text = raw.decode("utf-8", errors="replace")
+        if source_file.suffix.lower() in sources.HTML_SUFFIXES:
+            text = sources.strip_data_uris(sources.strip_html(text))
         src_title = title or source_file.stem
         src_kind = "import"
 
@@ -103,12 +105,13 @@ def ingest_cmd(
     # -- 2. capture raw -------------------------------------------------------------
     # The model must read exactly what gets captured (Gate 3: the immutable
     # artifact is the audit record of the extraction input).
-    if len(text) > sources.MAX_SOURCE_CHARS:
+    cap = sources.max_source_chars()
+    if len(text) > cap:
         console.print(
-            f"[yellow]source truncated to {sources.MAX_SOURCE_CHARS:,} of {len(text):,} "
+            f"[yellow]source truncated to {cap:,} of {len(text):,} "
             "characters; the rest is not captured or read[/yellow]"
         )
-        text = text[: sources.MAX_SOURCE_CHARS]
+        text = text[:cap]
     src_path: Path | None = None
     if not dry_run:
         try:

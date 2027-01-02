@@ -151,7 +151,7 @@ def test_strip_data_uris_leaves_everything_else(text: str) -> None:
 
 def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
     """Both channels fetch through fetch_url, so what is captured, capped and
-    sent to the model is the page without its embedded binaries."""
+    sent to the model is the page without its embedded binaries or HTML bloat."""
     body = f'<p>words</p><img src="data:image/png;base64,{_PNG}"><p>more words</p>'
 
     class _Resp:
@@ -183,8 +183,21 @@ def test_fetch_url_strips_embedded_data(monkeypatch) -> None:
     text = sources.fetch_url("https://example.net/article")
 
     assert _PNG not in text
-    assert text.startswith("<p>words</p>")
-    assert text.endswith("<p>more words</p>")
+    assert text == "words\n\nmore words"
+
+
+def test_fetch_url_strips_embedded_data_on_non_html(monkeypatch) -> None:
+    """Non-HTML responses skip strip_html, so fetch_url must still run
+    strip_data_uris directly (ADR 0005)."""
+    body = f"before data:image/png;base64,{_PNG} after"
+    _stub_fetch(monkeypatch, _HttpResp(body.encode(), "text/plain; charset=utf-8"))
+
+    text = sources.fetch_url("https://example.net/notes.txt")
+
+    assert _PNG not in text
+    assert f"[sabnyx: {len(_PNG)} base64 chars removed]" in text
+    assert text.startswith("before ")
+    assert text.endswith(" after")
 
 
 # -- binary responses and read failures (audit S4) -------------------------------
@@ -253,17 +266,17 @@ def test_s4_fetch_url_wraps_read_failures(monkeypatch, resp, label):
 
 
 @pytest.mark.parametrize(
-    "content_type",
+    ("content_type", "expected"),
     [
-        "text/plain; charset=utf-8",
-        "application/xhtml+xml",
-        "application/rss+xml",
-        "application/json",
+        ("text/plain; charset=utf-8", "<p>words</p>"),
+        ("application/xhtml+xml", "words"),
+        ("application/rss+xml", "<p>words</p>"),
+        ("application/json", "<p>words</p>"),
     ],
 )
-def test_fetch_url_accepts_text_like_types(monkeypatch, content_type):
+def test_fetch_url_accepts_text_like_types(monkeypatch, content_type, expected):
     _stub_fetch(monkeypatch, _HttpResp(b"<p>words</p>", content_type))
-    assert sources.fetch_url("https://example.com/page") == "<p>words</p>"
+    assert sources.fetch_url("https://example.com/page") == expected
 
 
 @pytest.mark.parametrize("content_type", ["image/png", "application/octet-stream"])
@@ -279,7 +292,7 @@ def test_fetch_url_reads_utf16_and_utf32_text(monkeypatch, charset):
     the binary check existed)."""
     body = "<p>words</p>".encode(charset)
     _stub_fetch(monkeypatch, _HttpResp(body, f"text/html; charset={charset}"))
-    assert sources.fetch_url("https://example.com/page") == "<p>words</p>"
+    assert sources.fetch_url("https://example.com/page") == "words"
 
 
 @pytest.mark.parametrize("charset", ["utf-16", "utf-32"])
@@ -307,3 +320,85 @@ def test_fetch_url_refuses_a_binary_body_served_as_text(monkeypatch):
 )
 def test_looks_binary(data, binary):
     assert sources.looks_binary(data) is binary
+
+
+# -- HTML non-text stripping + source char cap ----------------------------------
+
+
+def test_strip_html_drops_non_text_elements_and_keeps_structure() -> None:
+    page = """<!DOCTYPE html>
+    <html>
+    <head>
+      <title>Frontier Report</title>
+      <style>.x { color: red; }</style>
+      <script>const secret = "<p>not prose</p>";</script>
+    </head>
+    <body>
+      <!-- hidden comment -->
+      <div class="hero" data-astro-cid-abc123>
+        <svg viewBox="0 0 640 640"><svg><path d="M10 10 L20 20"/></svg></svg>
+        <svg />
+        <noscript>Enable JS</noscript>
+        <template><p>template noise</p></template>
+        <iframe src="https://ads.example/">fallback</iframe>
+        <h2>Astronomy</h2>
+        <p>Read <a href="https://example.com/paper">the paper</a>&nbsp;now.</p>
+        <a href="https://example.com/icon"><svg><path d="M0 0"/></svg></a>
+        <a href="javascript:void(0)">click</a>
+        <ul><li>First item</li><li>Second item</li></ul>
+        <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
+        <pre>  def f():\n      return 1</pre>
+      </div>
+    </body>
+    </html>"""
+
+    out = sources.strip_html(page)
+
+    assert "color: red" not in out
+    assert "not prose" not in out
+    assert "M10 10" not in out
+    assert "Enable JS" not in out
+    assert "template noise" not in out
+    assert "hidden comment" not in out
+    assert "data-astro-cid" not in out
+    assert "javascript:" not in out
+    assert "https://example.com/icon" not in out
+    assert out.startswith("# Frontier Report\n\n## Astronomy")
+    assert "Read [the paper](https://example.com/paper) now." in out
+    assert "- First item\n- Second item" in out
+    assert "A | B\n1 | 2" in out
+    assert "  def f():\n      return 1" in out
+
+
+def test_strip_html_does_not_duplicate_matching_h1_title() -> None:
+    page = "<html><head><title>Same Title</title></head><body><h1>Same Title</h1><p>Body.</p></body></html>"
+    assert sources.strip_html(page) == "# Same Title\n\nBody."
+
+
+def test_strip_html_preserves_nested_blocks_in_lists_headings_tables_and_pre_lines() -> None:
+    assert (
+        sources.strip_html("<ul><li><p>First</p></li><li><p>Second</p></li></ul>")
+        == "- First\n- Second"
+    )
+    assert sources.strip_html("<h1><div>Hello</div></h1>") == "# Hello"
+    assert (
+        sources.strip_html("<table><tr><td><p>A</p></td><td><p>B</p></td></tr></table>") == "A | B"
+    )
+    assert sources.strip_html("<pre>  #\n  -\n    code</pre>") == "  #\n  -\n    code"
+    assert sources.strip_html('<h2><svg><path d="M0 0"/></svg></h2><p>Body</p>') == "Body"
+    # Unclosed HTML5 <li> must not suppress paragraph breaks later in the document.
+    assert (
+        sources.strip_html("<ul><li>One<li>Two</ul><p>Para 1</p><p>Para 2</p>")
+        == "- One\n- Two\n\nPara 1\n\nPara 2"
+    )
+
+
+def test_max_source_chars_default_and_env_override(monkeypatch) -> None:
+    monkeypatch.delenv("SABNYX_MAX_SOURCE_CHARS", raising=False)
+    assert sources.max_source_chars() == 300_000
+    monkeypatch.setenv("SABNYX_MAX_SOURCE_CHARS", "150000")
+    assert sources.max_source_chars() == 150_000
+    for bad in ("nope", "0", "-5"):
+        monkeypatch.setenv("SABNYX_MAX_SOURCE_CHARS", bad)
+        with pytest.raises(ValueError, match="SABNYX_MAX_SOURCE_CHARS"):
+            sources.max_source_chars()
