@@ -257,7 +257,13 @@ def strip_html(html_text: str) -> str:
         if href.startswith(("javascript:", "data:", "#")):
             del a["href"]
     converter = _HTMLMarkdownConverter(heading_style="ATX", bullets="-", strip=["img"])
-    body = _MULTI_NL_RE.sub("\n\n", converter.convert_soup(soup)).strip()
+    try:
+        raw_md = converter.convert_soup(soup)
+    except RecursionError:
+        # markdownify recurses per DOM level (~500+ nested or unclosed inline
+        # tags exhaust Python's stack); soup.get_text() walks iteratively.
+        raw_md = soup.get_text("\n")
+    body = _MULTI_NL_RE.sub("\n\n", raw_md).strip()
     if title:
         first_line = body.splitlines()[0].lstrip("# ").strip() if body else ""
         if first_line.lower() != title.lower():

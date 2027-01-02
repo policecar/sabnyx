@@ -432,6 +432,19 @@ def test_strip_html_handles_html5_optional_end_tags_without_garbling_or_recursio
     assert sources.strip_html("<svg><title>Menu icon</title></svg><p>Body</p>") == "Body"
 
 
+def test_strip_html_falls_back_on_deeply_nested_html_instead_of_recursion_error() -> None:
+    deep_div = "<div>" * 600 + "deep text" + "</div>" * 600
+    assert sources.strip_html(deep_div) == "deep text"
+
+    unclosed_spans = "".join(f"<span>item {i}" for i in range(600))
+    out = sources.strip_html(unclosed_spans)
+    assert "item 0" in out
+    assert "item 599" in out
+
+    deep_list = "<ul><li>" * 300 + "leaf" + "</li></ul>" * 300
+    assert sources.strip_html(deep_list) == "leaf"
+
+
 def test_max_source_chars_default_and_env_override(monkeypatch) -> None:
     monkeypatch.delenv("SABNYX_MAX_SOURCE_CHARS", raising=False)
     assert sources.max_source_chars() == 300_000
